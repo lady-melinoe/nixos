@@ -283,7 +283,7 @@ in
       melnode-helper = lib.mkMerge [
         service
         {
-          description = "melnode helper (route advertisement, per-tun policy routing)";
+          description = "melnode helper (route advertisement, per-node policy routing)";
           after = [
             "melnode-cp.service"
             "nftables.service"

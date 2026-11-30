@@ -219,8 +219,8 @@ in
     ];
 
     # The kernel uses max(all, <iface>), so "all" stays 0 and each interface
-    # decides: new interfaces default to loose (2), uplinks and melnode tuns
-    # are switched off (networkd / melnode hook), vm-* are strict (udev).
+    # decides: new interfaces default to loose (2), uplinks and the melnode
+    # device are switched off (networkd / melnode helper), vm-* are strict (udev).
     boot.kernel.sysctl = lib.mkIf enabled {
       "net.ipv4.conf.all.rp_filter" = 0;
       "net.ipv4.conf.default.rp_filter" = 2;
