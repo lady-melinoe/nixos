@@ -21,8 +21,8 @@
     uplinks = [
       {
         interfaces = [ "eno1" ];
-        address = "130.95.13.234/25";
-        gateway = "130.95.13.129";
+        network = "ucc-vlan4";
+        address = "130.95.13.234";
       }
     ];
 

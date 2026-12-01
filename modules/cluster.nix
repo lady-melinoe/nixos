@@ -21,9 +21,18 @@ let
           description = "Base64 Curve25519 public key, same format as a WireGuard key.";
         };
         endpoint = mkOption {
-          type = types.nullOr types.str;
-          default = null;
-          description = "IP literal other nodes dial. Null for nodes that only dial out.";
+          type = types.coercedTo (types.nullOr types.str) (default: { inherit default; }) (
+            types.submodule {
+              freeformType = types.attrsOf types.str;
+              options.default = mkOption {
+                type = types.nullOr types.str;
+                default = null;
+                description = "IP literal other nodes dial. Null for nodes that only dial out.";
+              };
+            }
+          );
+          default = { };
+          description = "Addresses other nodes dial: default, plus one per external network for nodes on that network. A bare string sets default.";
         };
         sshStore.enable = mkOption {
           type = types.bool;
@@ -120,6 +129,25 @@ let
         };
       };
     };
+
+  externalNetworkModule = {
+    options = {
+      subnet = mkOption {
+        type = types.str;
+        description = "The network's subnet, in CIDR form; uplinks on it take their prefix length from it.";
+      };
+      gateway = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Default gateway for uplinks on this network.";
+      };
+      routes = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        description = "Prefixes reachable through this network, advertised into the mesh by every node with an uplink on it.";
+      };
+    };
+  };
 in
 {
   options.melinoe.cluster = {
@@ -134,6 +162,12 @@ in
         default = "198.18.0.0/16";
         description = "Everything reachable over the mesh: nodes, containers and VMs.";
       };
+    };
+
+    externalNetworks = mkOption {
+      type = types.attrsOf (types.submodule externalNetworkModule);
+      default = { };
+      description = "Networks outside the mesh that nodes' uplinks are attached to.";
     };
 
     nodes = mkOption {
@@ -168,4 +202,40 @@ in
       };
     };
   };
+
+  config.assertions = [
+    {
+      assertion = !(cfg.externalNetworks ? default);
+      message = "melinoe.cluster.externalNetworks: \"default\" is reserved for nodes' public endpoint.";
+    }
+  ]
+  ++ lib.concatLists (
+    lib.mapAttrsToList (
+      name: node:
+      map (network: {
+        assertion = cfg.externalNetworks ? ${network};
+        message = "melinoe.cluster.nodes.${name}.endpoint.${network}: no such external network.";
+      }) (
+        lib.filter (
+          key:
+          !lib.elem key [
+            "default"
+            "_module"
+          ]
+        ) (lib.attrNames node.endpoint)
+      )
+    ) cfg.nodes
+  )
+  ++ lib.concatLists (
+    lib.mapAttrsToList (
+      name: network:
+      map (
+        endpoint:
+        {
+          assertion = melinoeLib.ip.inSubnet network.subnet endpoint;
+          message = "melinoe.cluster.nodes: an endpoint on ${name} (${endpoint}) is outside its subnet ${network.subnet}.";
+        }
+      ) (lib.concatMap (node: lib.optional (node.endpoint ? ${name}) node.endpoint.${name}) (lib.attrValues cfg.nodes))
+    ) cfg.externalNetworks
+  );
 }

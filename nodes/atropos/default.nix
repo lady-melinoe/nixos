@@ -20,8 +20,7 @@
     uplinks = [
       {
         interfaces = [ "ens3" ];
-        address = "198.19.1.5/24";
-        gateway = "198.19.1.1";
+        network = "oracle-cloud";
       }
     ];
 

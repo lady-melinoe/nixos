@@ -43,7 +43,17 @@ let
     || builtins.match "[0-9a-fA-F]*(:[0-9a-fA-F]*){2,7}" host != null;
 
   endpointOf =
-    name: peer: if peer.endpoint != null then peer.endpoint else cluster.nodes.${name}.endpoint;
+    name: peer:
+    let
+      endpoints = cluster.nodes.${name}.endpoint;
+      shared = lib.filter (network: endpoints ? ${network}) net.externalNetworks;
+    in
+    if peer.endpoint != null then
+      peer.endpoint
+    else if shared != [ ] then
+      endpoints.${lib.head shared}
+    else
+      endpoints.default;
 
   formatEndpoint =
     host:
@@ -84,7 +94,10 @@ let
       inherit interface;
       control_socket = controlSocket;
       pub_ips = net.publicPrefixes;
-      extra_routes = cfg.extraRoutes;
+      extra_routes = lib.unique (
+        cfg.extraRoutes
+        ++ lib.concatMap (network: cluster.externalNetworks.${network}.routes) net.externalNetworks
+      );
       vm_iface_prefix = "vm-";
     }
   );
@@ -188,7 +201,7 @@ in
               endpoint = mkOption {
                 type = types.nullOr types.str;
                 default = null;
-                description = "Overrides the node's own endpoint. If neither is set the link is listen-only.";
+                description = "Overrides the node's own endpoint. If neither this nor an endpoint the two nodes can use is set, the link is listen-only.";
               };
               prependCount = mkOption {
                 type = types.ints.between 0 254;

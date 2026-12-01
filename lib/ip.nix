@@ -10,16 +10,31 @@ let
       256
       1
     ];
+
+  prefixLength = cidr: lib.toInt (lib.last (lib.splitString "/" cidr));
+
+  sizeOf = cidr: lib.foldl' (n: _: n * 2) 1 (lib.range 1 (32 - prefixLength cidr));
 in
 {
+  inherit prefixLength;
+
   nodeAddress =
     cidr: id:
     let
-      parts = lib.splitString "/" cidr;
-      size = lib.foldl' (n: _: n * 2) 1 (lib.range 1 (32 - lib.toInt (lib.last parts)));
+      size = sizeOf cidr;
     in
     if id < 0 || id >= size then
       throw "node id ${toString id} does not fit in ${cidr} (${toString size} addresses)"
     else
-      fromInt (toInt (lib.head parts) + id);
+      fromInt (toInt (lib.head (lib.splitString "/" cidr)) + id);
+
+  inSubnet =
+    cidr: ip:
+    let
+      size = sizeOf cidr;
+      base = toInt (lib.head (lib.splitString "/" cidr));
+      start = base - lib.mod base size;
+      n = toInt ip;
+    in
+    n >= start && n < start + size;
 }

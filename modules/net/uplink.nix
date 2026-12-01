@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  melinoeLib,
   ...
 }:
 let
@@ -13,13 +14,14 @@ let
   mark = toString net.uplinkMark;
   markHex = "0x${lib.toLower (lib.toHexString net.uplinkMark)}";
 
-  endpoint = config.melinoe.cluster.nodes.${config.networking.hostName}.endpoint;
+  externalNetworks = config.melinoe.cluster.externalNetworks;
+  endpoints = config.melinoe.cluster.nodes.${config.networking.hostName}.endpoint;
 
   natPublicAddresses = map (uplink: "${uplink.publicIp}/32") (
     lib.filter (
       uplink:
       uplink.publicIp != null
-      && (uplink.address == null || uplink.publicIp != lib.head (lib.splitString "/" uplink.address))
+      && (uplink.cidr == null || uplink.publicIp != lib.head (lib.splitString "/" uplink.cidr))
     ) cfg
   );
 
@@ -52,7 +54,7 @@ let
       networks = {
         "10-${name}" = {
           matchConfig.Name = name;
-          address = lib.optional (!uplink.dhcp) uplink.address;
+          address = lib.optional (!uplink.dhcp) uplink.cidr;
           gateway = lib.optional primary uplink.gateway;
           dhcpV4Config = lib.mkIf uplink.dhcp {
             UseDNS = false;
@@ -120,6 +122,19 @@ let
         assertion = !(uplink.wifi && bonded);
         message = "${prefix} wifi uplinks can't be bonded.";
       }
+      {
+        assertion = uplink.address == null || lib.hasInfix "/" uplink.address || uplink.network != null;
+        message = "${prefix} address needs a prefix length unless network is set.";
+      }
+      {
+        assertion =
+          uplink.network == null
+          || uplink.address == null
+          || melinoeLib.ip.inSubnet externalNetworks.${uplink.network}.subnet (
+            lib.head (lib.splitString "/" uplink.address)
+          );
+        message = "${prefix} address ${toString uplink.address} is outside ${toString uplink.network}'s subnet.";
+      }
     ];
 in
 {
@@ -128,45 +143,70 @@ in
       default = [ ];
       description = "Internet uplinks. The first one is the primary, if it has a gateway.";
       type = types.listOf (
-        types.submodule {
-          options = {
-            interfaces = mkOption {
-              type = types.listOf types.str;
-              description = "Several interfaces are bonded together.";
+        types.submodule (
+          { config, ... }:
+          {
+            options = {
+              interfaces = mkOption {
+                type = types.listOf types.str;
+                description = "Several interfaces are bonded together.";
+              };
+              dhcp = mkOption {
+                type = types.bool;
+                default = false;
+              };
+              network = mkOption {
+                type = types.nullOr (types.enum (lib.attrNames externalNetworks));
+                default = null;
+                description = "External network this uplink is attached to; supplies the prefix length, gateway and routes.";
+              };
+              address = mkOption {
+                type = types.nullOr types.str;
+                default =
+                  if config.network != null && !config.dhcp && endpoints ? ${config.network} then
+                    endpoints.${config.network}
+                  else
+                    null;
+                defaultText = lib.literalExpression "melinoe.cluster.nodes.<this node>.endpoint.<network>";
+                description = "Address, with prefix length unless network is set.";
+              };
+              cidr = mkOption {
+                type = types.nullOr types.str;
+                readOnly = true;
+                default =
+                  if config.address == null || lib.hasInfix "/" config.address || config.network == null then
+                    config.address
+                  else
+                    "${config.address}/${toString (melinoeLib.ip.prefixLength externalNetworks.${config.network}.subnet)}";
+                description = "address with its prefix length.";
+              };
+              gateway = mkOption {
+                type = types.nullOr types.str;
+                default =
+                  if config.network != null && !config.dhcp then externalNetworks.${config.network}.gateway else null;
+                defaultText = lib.literalExpression "melinoe.cluster.externalNetworks.<network>.gateway";
+              };
+              publicIp = mkOption {
+                type = types.nullOr types.str;
+                default = endpoints.default;
+                description = "Public address, if different from address (defaults to the node's endpoint).";
+              };
+              wifi = mkOption {
+                type = types.bool;
+                default = false;
+                description = "The interface is a wifi device managed by iwd.";
+              };
+              bondMode = mkOption {
+                type = types.nullOr (types.enum [ "lacp" ]);
+                default = null;
+              };
+              lacpRate = mkOption {
+                type = types.nullOr types.str;
+                default = null;
+              };
             };
-            dhcp = mkOption {
-              type = types.bool;
-              default = false;
-            };
-            address = mkOption {
-              type = types.nullOr types.str;
-              default = null;
-              description = "Address with prefix length.";
-            };
-            gateway = mkOption {
-              type = types.nullOr types.str;
-              default = null;
-            };
-            publicIp = mkOption {
-              type = types.nullOr types.str;
-              default = endpoint;
-              description = "Public address, if different from address (defaults to the node's endpoint).";
-            };
-            wifi = mkOption {
-              type = types.bool;
-              default = false;
-              description = "The interface is a wifi device managed by iwd.";
-            };
-            bondMode = mkOption {
-              type = types.nullOr (types.enum [ "lacp" ]);
-              default = null;
-            };
-            lacpRate = mkOption {
-              type = types.nullOr types.str;
-              default = null;
-            };
-          };
-        }
+          }
+        )
       );
     };
 
@@ -176,6 +216,12 @@ in
         readOnly = true;
         default = uplinkNames;
         description = "Interface each uplink ends up on: its own, or bond<index> when bonded.";
+      };
+      externalNetworks = mkOption {
+        type = types.listOf types.str;
+        readOnly = true;
+        default = lib.unique (lib.filter (network: network != null) (map (uplink: uplink.network) cfg));
+        description = "External networks this node has an uplink on.";
       };
       publicPrefixes = mkOption {
         type = types.listOf types.str;

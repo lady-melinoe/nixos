@@ -18,8 +18,8 @@
     uplinks = [
       {
         interfaces = [ "ens3" ];
-        address = "103.249.239.233/24";
-        gateway = "103.249.239.1";
+        network = "binarylane";
+        address = "103.249.239.233";
       }
     ];
 
