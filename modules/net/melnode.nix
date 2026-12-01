@@ -97,6 +97,11 @@ let
       extra_routes = lib.unique (
         cfg.extraRoutes
         ++ lib.concatMap (network: cluster.externalNetworks.${network}.routes) net.externalNetworks
+        ++ map (vhost: "${vhost.vip}/32") (
+          lib.filter (vhost: vhost.advertise && lib.elem vhost.via net.externalNetworks) (
+            lib.attrValues cluster.vhosts
+          )
+        )
       );
       vm_iface_prefix = "vm-";
     }

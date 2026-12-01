@@ -130,6 +130,28 @@ let
       };
     };
 
+  vhostModule = {
+    options = {
+      vip = mkOption {
+        type = types.str;
+        description = "Address the host is reached at from the mesh.";
+      };
+      pip = mkOption {
+        type = types.str;
+        description = "The host's real address, reachable through the external network.";
+      };
+      via = mkOption {
+        type = types.enum (lib.attrNames cfg.externalNetworks);
+        description = "External network the host is reached through; every node with an uplink on it translates vip to pip.";
+      };
+      advertise = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Advertise vip into the mesh from those nodes, so every node can reach it.";
+      };
+    };
+  };
+
   externalNetworkModule = {
     options = {
       subnet = mkOption {
@@ -173,6 +195,12 @@ in
     nodes = mkOption {
       type = types.attrsOf (types.submodule nodeModule);
       default = { };
+    };
+
+    vhosts = mkOption {
+      type = types.attrsOf (types.submodule vhostModule);
+      default = { };
+      description = "Hosts outside the mesh, given a mesh address that nodes on their network translate to their real one.";
     };
 
     vms = mkOption {

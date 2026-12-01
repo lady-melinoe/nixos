@@ -45,6 +45,10 @@ let
     ++ map (port: "udp . ${toString port} : ${vm.address}") vm.udp
   ) vms;
 
+  vhostElements = map (vhost: "${vhost.vip} : ${vhost.pip}") (
+    lib.filter (vhost: lib.elem vhost.via net.externalNetworks) (lib.attrValues cluster.vhosts)
+  );
+
   outboundElements = map (
     vm: "${quote vm.iface} : ${toString (net.outboundMarkBase + cluster.nodes.${vm.outboundVia}.id)}"
   ) (lib.filter (vm: vm.outboundVia != null) vms);
@@ -134,8 +138,13 @@ let
         [ "typeof meta l4proto . th dport : ip daddr" ]
         ++ lib.optional (portfwdElements != [ ]) "elements = ${set portfwdElements}"
       ))
+      (object "map" "vhosts" (
+        [ "type ipv4_addr : ipv4_addr" ]
+        ++ lib.optional (vhostElements != [ ]) "elements = ${set vhostElements}"
+      ))
       (chain "prerouting" ([
         "type nat hook prerouting priority dstnat;"
+        "dnat to ip daddr map @vhosts"
         "ip daddr $hostaddr dnat to meta l4proto . th dport map @portfwd"
         "ip daddr @pubroutefix dnat to meta l4proto . th dport map @portfwd"
         "iifname $uplink_ifs fib daddr type local dnat to meta l4proto . th dport map @portfwd"
@@ -149,6 +158,7 @@ let
       ))
       (chain "output" [
         "type nat hook output priority dstnat; policy accept;"
+        "dnat to ip daddr map @vhosts"
         "ip daddr $hostaddr dnat to meta l4proto . th dport map @portfwd"
         "ip daddr @pubroutefix dnat to meta l4proto . th dport map @portfwd"
       ])
