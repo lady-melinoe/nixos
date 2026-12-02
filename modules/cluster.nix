@@ -166,7 +166,13 @@ let
       routes = mkOption {
         type = types.listOf types.str;
         default = [ ];
-        description = "Prefixes reachable through this network, advertised into the mesh by every node with an uplink on it.";
+        description = "Prefixes reachable through this network, advertised into the mesh by every node with an uplink on it. With a jumbo mtu, primary uplinks also route them via the gateway at that MTU.";
+      };
+      localRoutes = mkOption {
+        type = types.listOf types.str;
+        default = [ ];
+        example = [ "192.168.24.0/22" ];
+        description = "Prefixes that primary uplinks on this network route via its gateway (at the uplink's MTU), without advertising them into the mesh.";
       };
       mtu = mkOption {
         type = types.nullOr (types.ints.between 1280 65535);

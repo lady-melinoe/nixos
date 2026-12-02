@@ -57,11 +57,20 @@ let
           matchConfig.Name = name;
           address = lib.optional (!uplink.dhcp) uplink.cidr;
           gateway = lib.optional (primary && !jumbo) uplink.gateway;
-          # Past the gateway is the internet, at 1500.
-          routes = lib.optional (primary && jumbo) {
-            Gateway = uplink.gateway;
-            MTUBytes = 1500;
-          };
+          # Past the gateway is the internet, at 1500; the network's own
+          # routed prefixes behind the gateway keep the jumbo link MTU.
+          routes =
+            lib.optional (primary && jumbo) {
+              Gateway = uplink.gateway;
+              MTUBytes = 1500;
+            }
+            ++ map (prefix: {
+              Destination = prefix;
+              Gateway = uplink.gateway;
+            }) (lib.optionals (primary && uplink.network != null) (
+              lib.optionals jumbo externalNetworks.${uplink.network}.routes
+              ++ externalNetworks.${uplink.network}.localRoutes
+            ));
           dhcpV4Config = lib.mkIf uplink.dhcp {
             UseDNS = false;
             UseDomains = false;
