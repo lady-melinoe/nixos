@@ -32,10 +32,11 @@ func (l *Link) MTU() uint32 {
 	if dev == 0 {
 		dev = defaultMTU
 	}
-	if m := l.measuredMTU.Load(); m != 0 && m < dev {
-		return m
+	m := l.measuredMTU.Load()
+	if m == 0 {
+		m = defaultMTU
 	}
-	return dev
+	return min(m, dev)
 }
 
 func (l *Link) String() string { return "link(" + itoa(l.id) + ")" }
