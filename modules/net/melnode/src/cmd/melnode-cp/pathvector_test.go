@@ -52,7 +52,7 @@ func (n *pvNet) peer(owner, nbr uint32) *Link {
 	if p, ok := n.peers[k]; ok {
 		return p
 	}
-	p := &Link{id: nbr}
+	p := &Link{id: nbr, node: n.nodes[owner].node}
 	n.peers[k] = p
 	return p
 }
@@ -232,6 +232,7 @@ type fakeHost struct {
 	mu         sync.Mutex
 	tuns       map[uint32]bool
 	routes     map[pvPrefix]string
+	routeMTU   map[pvPrefix]uint32
 	dpRoutes   map[uint32]uint32
 	failCreate map[uint32]int
 	ops        []string
@@ -299,20 +300,24 @@ func (f *fakeHost) DestroyPeer(id uint32) {
 	f.ops = append(f.ops, fmt.Sprintf("tun-%d", id))
 }
 
-func (f *fakeHost) ListRoutes() (map[pvPrefix]string, error) {
+func (f *fakeHost) ListRoutes() (map[pvPrefix]kernelRoute, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	out := make(map[pvPrefix]string, len(f.routes))
+	out := make(map[pvPrefix]kernelRoute, len(f.routes))
 	for p, d := range f.routes {
-		out[p] = d
+		out[p] = kernelRoute{nexthop: d, mtu: f.routeMTU[p]}
 	}
 	return out, nil
 }
 
-func (f *fakeHost) ReplaceRoute(p pvPrefix, nexthop string) error {
+func (f *fakeHost) ReplaceRoute(p pvPrefix, r kernelRoute) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.routes[p] = nexthop
+	f.routes[p] = r.nexthop
+	if f.routeMTU == nil {
+		f.routeMTU = make(map[pvPrefix]uint32)
+	}
+	f.routeMTU[p] = r.mtu
 	f.ops = append(f.ops, fmt.Sprintf("route+%v", p))
 	return nil
 }

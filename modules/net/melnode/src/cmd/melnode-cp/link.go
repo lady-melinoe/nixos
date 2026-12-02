@@ -1,6 +1,10 @@
 package main
 
-import "melnode/dpproto"
+import (
+	"sync/atomic"
+
+	"melnode/dpproto"
+)
 
 const linkLocalTTL = 1
 
@@ -13,12 +17,25 @@ type Link struct {
 	prependCount uint32
 
 	monitor *LinkMonitor
+
+	measuredMTU atomic.Uint32
 }
 
 func newLink(node *Node, id uint32, pubkey [32]byte, endpoint string, prependCount uint32) *Link {
 	l := &Link{node: node, id: id, pubkey: pubkey, endpoint: endpoint, prependCount: prependCount}
 	l.monitor = newLinkMonitor(l)
 	return l
+}
+
+func (l *Link) MTU() uint32 {
+	dev := uint32(l.node.mtu.Load())
+	if dev == 0 {
+		dev = defaultMTU
+	}
+	if m := l.measuredMTU.Load(); m != 0 && m < dev {
+		return m
+	}
+	return dev
 }
 
 func (l *Link) String() string { return "link(" + itoa(l.id) + ")" }

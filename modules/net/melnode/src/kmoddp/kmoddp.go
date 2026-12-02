@@ -64,6 +64,7 @@ const (
 	linkRemoteTxUs
 	linkRemoteRxUs
 	linkRttUs
+	linkMtu
 )
 
 const (
@@ -386,6 +387,7 @@ func (d *DP) LinkList() ([]dpproto.LinkInfo, error) {
 			RemoteDesiredMinTXUs:  p.u32(linkRemoteTxUs),
 			RemoteRequiredMinRXUs: p.u32(linkRemoteRxUs),
 			RTTUs:                 p.u32(linkRttUs),
+			MTU:                   p.u32(linkMtu),
 		}
 		copy(li.PubKey[:], p.bytes(linkPublicKey))
 		out = append(out, li)

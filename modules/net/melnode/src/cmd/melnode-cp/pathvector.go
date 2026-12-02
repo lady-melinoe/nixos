@@ -17,6 +17,13 @@ const (
 	pvProto = 2
 	pvVers2 = 2
 
+	// The second header byte, which version 2 always sent as 0 and never read, carries flags.
+	// pvFlagMTUs: every announcement in the packet carries its path MTU. pvFlagMTUCapable: the
+	// sender reads pvFlagMTUs packets; a node sends them only to a neighbour that has said so,
+	// and announcements without one count as defaultMTU.
+	pvFlagMTUs       = 1 << 0
+	pvFlagMTUCapable = 1 << 1
+
 	pvHeaderSize = 24
 
 	pvTimerTick          = 50 * time.Millisecond
@@ -83,6 +90,11 @@ func prefixesEqual(a, b []pvPrefix) bool {
 type pvRoute struct {
 	path     []uint32
 	prefixes []pvPrefix
+	mtu      uint32
+}
+
+func routesDiffer(a, b pvRoute) bool {
+	return !pathsEqual(a.path, b.path) || !prefixesEqual(a.prefixes, b.prefixes) || a.mtu != b.mtu
 }
 
 func (r pvRoute) viaNeighbor() uint32 {
@@ -105,6 +117,7 @@ type prefixOwnerChange struct {
 }
 
 type pvHeader struct {
+	flags    uint8
 	sendSess uint32
 	recvSess uint32
 	seq      uint32
@@ -128,6 +141,7 @@ type pvSession struct {
 	retries      int
 	ackPending   bool
 	failed       bool
+	peerMTUs     bool
 }
 
 func newPVSession() *pvSession {
@@ -145,7 +159,11 @@ func randomSessionID() uint32 {
 }
 
 func (s *pvSession) header(seq uint32) pvHeader {
-	return pvHeader{sendSess: s.local, recvSess: s.remote, seq: seq, ack: s.expect - 1}
+	h := pvHeader{flags: pvFlagMTUCapable, sendSess: s.local, recvSess: s.remote, seq: seq, ack: s.expect - 1}
+	if s.peerMTUs {
+		h.flags |= pvFlagMTUs
+	}
+	return h
 }
 
 type PathVector struct {
@@ -302,12 +320,16 @@ func (pv *PathVector) syncKernel() {
 	pv.node.router.SetRoutes(routes)
 }
 
-func (pv *PathVector) snapshotPrefixOwners() map[pvPrefix]uint32 {
+func (pv *PathVector) snapshotPrefixOwners() map[pvPrefix]prefixTarget {
 	pv.mu.Lock()
 	defer pv.mu.Unlock()
-	out := make(map[pvPrefix]uint32, len(pv.prefixOwner))
+	out := make(map[pvPrefix]prefixTarget, len(pv.prefixOwner))
 	for p, o := range pv.prefixOwner {
-		out[p] = o
+		t := prefixTarget{owner: o}
+		if o != pv.localID {
+			t.mtu = pv.best[o].mtu
+		}
+		out[p] = t
 	}
 	return out
 }
@@ -324,12 +346,7 @@ func (pv *PathVector) OnLinkUp(peer *Link) {
 	pv.neighbors[peer.id] = peer
 	pv.sessions[peer.id] = newPVSession()
 	delete(pv.advertised, peer.id)
-	d := make(map[uint32]bool, len(pv.best)+1)
-	d[pv.localID] = true
-	for dest := range pv.best {
-		d[dest] = true
-	}
-	pv.dirty[peer.id] = d
+	pv.markAllDirtyForLocked(peer.id)
 	pv.mu.Unlock()
 	pv.node.log.Verbosef("pathvector: neighbor %v up, sending full table", peer)
 	pv.flushTo(peer)
@@ -364,7 +381,7 @@ func (pv *PathVector) OnLinkDown(peer *Link) {
 					affectedPrefixes[p] = true
 				}
 			}
-		} else if !hadOld || !pathsEqual(old.path, newBest.path) || !prefixesEqual(old.prefixes, newBest.prefixes) {
+		} else if !hadOld || routesDiffer(old, newBest) {
 			pv.best[dest] = newBest
 			changed = true
 			pv.markDirtyLocked(dest)
@@ -402,6 +419,10 @@ func (pv *PathVector) handlePacket(from *Link, payload []byte) {
 		return
 	}
 	pv.ackLocked(s, hdr.ack, time.Now())
+	if hdr.flags&pvFlagMTUCapable != 0 && !s.peerMTUs {
+		s.peerMTUs = true
+		pv.markAllDirtyForLocked(from.id)
+	}
 	inOrder := false
 	if hdr.seq != 0 {
 		s.ackPending = true
@@ -471,7 +492,10 @@ func (pv *PathVector) applyUpdatesLocked(from *Link, announces []pvAnnouncement,
 		if len(a.path) == 0 || len(a.path) > pvMaxPathLen {
 			continue
 		}
-		route := pvRoute{path: a.path, prefixes: a.prefixes}
+		route := pvRoute{path: a.path, prefixes: a.prefixes, mtu: a.mtu}
+		if route.mtu == 0 {
+			route.mtu = defaultMTU
+		}
 		if route.contains(pv.localID) {
 			continue
 		}
@@ -485,7 +509,7 @@ func (pv *PathVector) applyUpdatesLocked(from *Link, announces []pvAnnouncement,
 
 		newBest, _ := pv.recomputeBestLocked(a.dest)
 		old, hadOld := pv.best[a.dest]
-		if !hadOld || !pathsEqual(old.path, newBest.path) || !prefixesEqual(old.prefixes, newBest.prefixes) {
+		if !hadOld || routesDiffer(old, newBest) {
 			pv.best[a.dest] = newBest
 			changed = true
 			pv.markDirtyLocked(a.dest)
@@ -522,7 +546,7 @@ func (pv *PathVector) applyUpdatesLocked(from *Link, announces []pvAnnouncement,
 					affectedPrefixes[p] = true
 				}
 			}
-		} else if !hadOld || !pathsEqual(old.path, newBest.path) || !prefixesEqual(old.prefixes, newBest.prefixes) {
+		} else if !hadOld || routesDiffer(old, newBest) {
 			pv.best[dest] = newBest
 			changed = true
 			pv.markDirtyLocked(dest)
@@ -664,7 +688,46 @@ func (pv *PathVector) recomputeBestLocked(dest uint32) (pvRoute, bool) {
 			found = true
 		}
 	}
+	if found {
+		best.mtu = min(best.mtu, pv.linkMTULocked(best.viaNeighbor()))
+	}
 	return best, found
+}
+
+func (pv *PathVector) linkMTULocked(nid uint32) uint32 {
+	if l := pv.neighbors[nid]; l != nil {
+		return l.MTU()
+	}
+	return defaultMTU
+}
+
+func (pv *PathVector) OnLinkMTU(peer *Link) {
+	pv.mu.Lock()
+	if pv.neighbors[peer.id] != peer {
+		pv.mu.Unlock()
+		return
+	}
+	changed := false
+	for dest, byNeighbor := range pv.learned {
+		if _, ok := byNeighbor[peer.id]; !ok {
+			continue
+		}
+		newBest, ok := pv.recomputeBestLocked(dest)
+		if old, hadOld := pv.best[dest]; ok && hadOld && routesDiffer(old, newBest) {
+			pv.best[dest] = newBest
+			changed = true
+			pv.markDirtyLocked(dest)
+		}
+	}
+	pv.markAllDirtyForLocked(peer.id)
+	neighbors := pv.neighborsSnapshotLocked()
+	pv.mu.Unlock()
+
+	pv.node.log.Verbosef("pathvector: %v mtu now %d", peer, peer.MTU())
+	pv.flushAll(neighbors)
+	if changed {
+		pv.syncKernel()
+	}
 }
 
 func (pv *PathVector) neighborsSnapshotLocked() []*Link {
@@ -673,6 +736,18 @@ func (pv *PathVector) neighborsSnapshotLocked() []*Link {
 		out = append(out, p)
 	}
 	return out
+}
+
+func (pv *PathVector) markAllDirtyForLocked(nid uint32) {
+	d := pv.dirty[nid]
+	if d == nil {
+		d = make(map[uint32]bool, len(pv.best)+1)
+		pv.dirty[nid] = d
+	}
+	d[pv.localID] = true
+	for dest := range pv.best {
+		d[dest] = true
+	}
 }
 
 func (pv *PathVector) markDirtyLocked(dest uint32) {
@@ -688,7 +763,7 @@ func (pv *PathVector) markDirtyLocked(dest uint32) {
 
 func (pv *PathVector) entryForLocked(dest uint32, n *Link) (pvAnnouncement, bool) {
 	if dest == pv.localID {
-		return pvAnnouncement{dest: dest, path: pv.forwardPath(nil, n), prefixes: pv.localPrefixesListLocked()}, true
+		return pvAnnouncement{dest: dest, path: pv.forwardPath(nil, n), prefixes: pv.localPrefixesListLocked(), mtu: n.MTU()}, true
 	}
 	route, ok := pv.best[dest]
 	if !ok || route.contains(n.id) {
@@ -698,7 +773,7 @@ func (pv *PathVector) entryForLocked(dest uint32, n *Link) (pvAnnouncement, bool
 	if len(fwd) > pvMaxPathLen {
 		return pvAnnouncement{}, false
 	}
-	return pvAnnouncement{dest: dest, path: fwd, prefixes: route.prefixes}, true
+	return pvAnnouncement{dest: dest, path: fwd, prefixes: route.prefixes, mtu: min(route.mtu, n.MTU())}, true
 }
 
 func (pv *PathVector) sendLock(nid uint32) *sync.Mutex {
@@ -717,7 +792,7 @@ func (pv *PathVector) flushTo(peer *Link) {
 	l.Lock()
 	defer l.Unlock()
 
-	max := pv.pvMaxPayload()
+	max := pvMaxPayload(peer)
 	pv.mu.Lock()
 	s := pv.sessions[peer.id]
 	if s == nil || s.failed {
@@ -787,15 +862,19 @@ func (pv *PathVector) flushAll(neighbors []*Link) {
 	}
 }
 
-func (pv *PathVector) pvMaxPayload() int {
-	mtu := defaultMTU
-	if m := int(pv.node.mtu.Load()); m > 0 {
-		mtu = m
-	}
-	return min(mtu, dpproto.MaxControlPayload)
+func pvMaxPayload(peer *Link) int {
+	return min(int(peer.MTU()), defaultMTU, dpproto.MaxControlPayload)
 }
 
-func pvEntrySize(a pvAnnouncement) int { return 2 + len(a.path) + 1 + len(a.prefixes)*5 }
+func pvEntrySize(a pvAnnouncement) int { return pvEntrySizeAs(a, true) }
+
+func pvEntrySizeAs(a pvAnnouncement, withMTU bool) int {
+	n := 2 + len(a.path) + 1 + len(a.prefixes)*5
+	if withMTU {
+		n += 2
+	}
+	return n
+}
 
 func pvEntrySendable(a pvAnnouncement, max int) bool {
 	return len(a.path) <= pvMaxPathLen && len(a.prefixes) <= 255 && pvHeaderSize+pvEntrySize(a) <= max
@@ -874,17 +953,20 @@ type pvAnnouncement struct {
 	dest     uint32
 	path     []uint32
 	prefixes []pvPrefix
+	mtu      uint32
 }
 
 func encodePVPacket(h pvHeader, announces []pvAnnouncement, withdraws []uint32) []byte {
+	withMTU := h.flags&pvFlagMTUs != 0
 	size := pvHeaderSize
 	for _, a := range announces {
-		size += pvEntrySize(a)
+		size += pvEntrySizeAs(a, withMTU)
 	}
 	size += len(withdraws)
 
 	buf := make([]byte, size)
 	buf[0] = pvVers2
+	buf[1] = h.flags
 	binary.BigEndian.PutUint16(buf[2:4], uint16(size))
 	binary.BigEndian.PutUint32(buf[4:8], h.sendSess)
 	binary.BigEndian.PutUint32(buf[8:12], h.recvSess)
@@ -901,6 +983,10 @@ func encodePVPacket(h pvHeader, announces []pvAnnouncement, withdraws []uint32) 
 		for _, hop := range a.path {
 			buf[off] = byte(hop)
 			off++
+		}
+		if withMTU {
+			binary.BigEndian.PutUint16(buf[off:off+2], uint16(min(a.mtu, 0xffff)))
+			off += 2
 		}
 		buf[off] = byte(len(a.prefixes))
 		off++
@@ -922,6 +1008,7 @@ func decodePVPacket(payload []byte) (h pvHeader, announces []pvAnnouncement, wit
 		return pvHeader{}, nil, nil, false
 	}
 	h = pvHeader{
+		flags:    payload[1],
 		sendSess: binary.BigEndian.Uint32(payload[4:8]),
 		recvSess: binary.BigEndian.Uint32(payload[8:12]),
 		seq:      binary.BigEndian.Uint32(payload[12:16]),
@@ -947,6 +1034,15 @@ func decodePVPacket(payload []byte) (h pvHeader, announces []pvAnnouncement, wit
 		}
 		off += pathLen
 
+		var mtu uint32
+		if h.flags&pvFlagMTUs != 0 {
+			if off+2 > len(payload) {
+				return pvHeader{}, nil, nil, false
+			}
+			mtu = uint32(binary.BigEndian.Uint16(payload[off : off+2]))
+			off += 2
+		}
+
 		if off+1 > len(payload) {
 			return pvHeader{}, nil, nil, false
 		}
@@ -969,7 +1065,7 @@ func decodePVPacket(payload []byte) (h pvHeader, announces []pvAnnouncement, wit
 			prefixes = append(prefixes, pvPrefix{addr: addr, len: plen})
 		}
 
-		announces = append(announces, pvAnnouncement{dest: dest, path: path, prefixes: prefixes})
+		announces = append(announces, pvAnnouncement{dest: dest, path: path, prefixes: prefixes, mtu: mtu})
 	}
 	for i := 0; i < int(numWithdraw); i++ {
 		if off+1 > len(payload) {

@@ -34,16 +34,26 @@ type hostOps interface {
 	EnsurePeer(peerID uint32) error
 	DestroyPeer(peerID uint32)
 	ProgramRoutes(routes map[uint32]uint32) error
-	ListRoutes() (map[pvPrefix]string, error)
-	ReplaceRoute(p pvPrefix, nexthop string) error
+	ListRoutes() (map[pvPrefix]kernelRoute, error)
+	ReplaceRoute(p pvPrefix, r kernelRoute) error
 	DelRoute(p pvPrefix) error
+}
+
+type prefixTarget struct {
+	owner uint32
+	mtu   uint32
+}
+
+type kernelRoute struct {
+	nexthop string
+	mtu     uint32
 }
 
 const attachHold = 10 * time.Second
 
 type reconcilerState struct {
 	host            hostOps
-	desiredPrefixes func() map[pvPrefix]uint32
+	desiredPrefixes func() map[pvPrefix]prefixTarget
 	kickCh          chan struct{}
 	reconMu         sync.Mutex
 	holdUntil       atomic.Int64
@@ -191,7 +201,7 @@ func (r *Router) reconcileOnce() (retry bool) {
 		}
 	}
 
-	var want map[pvPrefix]uint32
+	var want map[pvPrefix]prefixTarget
 	if r.desiredPrefixes != nil {
 		want = r.desiredPrefixes()
 	}
@@ -200,7 +210,8 @@ func (r *Router) reconcileOnce() (retry bool) {
 		r.node.log.Errorf("router: listing kernel routes (will retry): %v", err)
 		return true
 	}
-	for p, owner := range want {
+	for p, t := range want {
+		owner := t.owner
 		if owner == r.localID {
 			if _, ok := have[p]; ok {
 				if err := h.DelRoute(p); err != nil {
@@ -217,15 +228,16 @@ func (r *Router) reconcileOnce() (retry bool) {
 			retry = true
 			continue
 		}
-		if have[p] == name {
+		kr := kernelRoute{nexthop: name, mtu: t.mtu}
+		if have[p] == kr {
 			continue
 		}
-		if err := h.ReplaceRoute(p, name); err != nil {
-			r.node.log.Errorf("router: failed to install kernel route %v via peerid %d (%s): %v", p, owner, name, err)
+		if err := h.ReplaceRoute(p, kr); err != nil {
+			r.node.log.Errorf("router: failed to install kernel route %v via peerid %d (%s, mtu %d): %v", p, owner, name, t.mtu, err)
 			retry = true
 			continue
 		}
-		r.node.log.Verbosef("router: kernel route %v -> peerid %d (via %s)", p, owner, name)
+		r.node.log.Verbosef("router: kernel route %v -> peerid %d (via %s, mtu %d)", p, owner, name, t.mtu)
 	}
 	for p := range have {
 		if _, ok := want[p]; ok || hold {
@@ -399,14 +411,14 @@ func (h *realHost) ProgramRoutes(want map[uint32]uint32) error {
 	return cl.RouteSet(routes)
 }
 
-func (h *realHost) ListRoutes() (map[pvPrefix]string, error) {
+func (h *realHost) ListRoutes() (map[pvPrefix]kernelRoute, error) {
 	routes, err := netlink.RouteListFiltered(netlink.FAMILY_V4,
 		&netlink.Route{Protocol: routeProtocolMelnode, Table: rtTableMain},
 		netlink.RT_FILTER_PROTOCOL|netlink.RT_FILTER_TABLE)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[pvPrefix]string, len(routes))
+	out := make(map[pvPrefix]kernelRoute, len(routes))
 	for _, rt := range routes {
 		if rt.Dst == nil || rt.Priority != routePriorityMelnode {
 			continue
@@ -419,19 +431,19 @@ func (h *realHost) ListRoutes() (map[pvPrefix]string, error) {
 		if !ok || v.AddrFamily != netlink.FAMILY_V6 {
 			continue
 		}
-		out[p] = v.Addr.String()
+		out[p] = kernelRoute{nexthop: v.Addr.String(), mtu: uint32(rt.MTU)}
 	}
 	return out, nil
 }
 
-func (h *realHost) ReplaceRoute(p pvPrefix, nexthop string) error {
+func (h *realHost) ReplaceRoute(p pvPrefix, r kernelRoute) error {
 	dev, err := h.device()
 	if err != nil {
 		return err
 	}
-	gw := net.ParseIP(nexthop)
+	gw := net.ParseIP(r.nexthop)
 	if gw == nil || gw.To4() != nil {
-		return fmt.Errorf("bad next hop %q", nexthop)
+		return fmt.Errorf("bad next hop %q", r.nexthop)
 	}
 	return netlink.RouteReplace(&netlink.Route{
 		LinkIndex: int(dev.IfIndex),
@@ -439,6 +451,7 @@ func (h *realHost) ReplaceRoute(p pvPrefix, nexthop string) error {
 		Via:       &netlink.Via{AddrFamily: netlink.FAMILY_V6, Addr: gw},
 		Protocol:  routeProtocolMelnode,
 		Priority:  routePriorityMelnode,
+		MTU:       int(r.mtu),
 	})
 }
 

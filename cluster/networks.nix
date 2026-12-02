@@ -3,6 +3,8 @@
     oracle-cloud = {
       subnet = "198.19.1.0/24";
       gateway = "198.19.1.1";
+      # The VCN carries 9000 within it.
+      mtu = 9000;
     };
     ucc-vlan4 = {
       subnet = "130.95.13.128/25";

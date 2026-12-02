@@ -168,6 +168,12 @@ let
         default = [ ];
         description = "Prefixes reachable through this network, advertised into the mesh by every node with an uplink on it.";
       };
+      mtu = mkOption {
+        type = types.nullOr (types.ints.between 1280 65535);
+        default = null;
+        example = 9000;
+        description = "MTU within the network's subnet, when it is larger than the internet's (jumbo frames). Uplinks on it take it; their default route stays at 1500.";
+      };
     };
   };
 in

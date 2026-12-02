@@ -79,8 +79,16 @@ func (s *dpSession) syncLiveness(n *Node) {
 			continue
 		}
 		for _, li := range list {
-			if l := n.links[li.PeerID]; l != nil && li.LivenessValid {
+			l := n.links[li.PeerID]
+			if l == nil {
+				continue
+			}
+			if li.LivenessValid {
 				l.monitor.onEvent(dpproto.LivenessEvent{Link: li.PeerID, State: li.LivenessState, Diag: li.LivenessDiag, Seq: li.LivenessSeq}, true)
+			}
+			if old := l.measuredMTU.Swap(li.MTU); old != li.MTU {
+				n.log.Verbosef("%v - mtu now %d (data plane reads %d)", l, l.MTU(), li.MTU)
+				n.pathVector.OnLinkMTU(l)
 			}
 		}
 	}

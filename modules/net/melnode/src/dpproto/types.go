@@ -76,6 +76,7 @@ type LinkInfo struct {
 	RemoteDesiredMinTXUs  uint32
 	RemoteRequiredMinRXUs uint32
 	RTTUs                 uint32
+	MTU                   uint32
 }
 
 // DeviceInfo is the one network device of a data plane: a link layer whose addresses are node

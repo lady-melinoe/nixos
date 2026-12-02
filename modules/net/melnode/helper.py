@@ -140,7 +140,18 @@ def ensure_rule(table: int, have: set[int] | None = None) -> None:
     )
 
 
-def ensure_route(table: int, ifname: str, gateway: str) -> None:
+def path_mtus(cfg: Config) -> dict[str, int]:
+    routes = run_json(["ip", "-4", "-j", "-d", "route", "show", "table", "main", "proto", ROUTE_PROTO, "dev", cfg.interface])
+    out: dict[str, int] = {}
+    for r in routes or []:
+        via = r.get("via") or {}
+        mtu = next((m["mtu"] for m in r.get("metrics", []) if isinstance(m, dict) and "mtu" in m), None)
+        if via.get("family") == "inet6" and via.get("host") and mtu:
+            out[via["host"]] = min(mtu, out.get(via["host"], mtu))
+    return out
+
+
+def ensure_route(table: int, ifname: str, gateway: str, mtu: int | None = None) -> None:
     run_ok(
         [
             "ip",
@@ -157,6 +168,7 @@ def ensure_route(table: int, ifname: str, gateway: str) -> None:
             str(table),
             "proto",
             ROUTE_PROTO,
+            *(["mtu", str(mtu)] if mtu else []),
         ],
         f"default route via {gateway} ({ifname}) in table {table}",
     )
@@ -284,10 +296,11 @@ def live_peers(cfg: Config) -> dict[int, str] | None:
 def full_reconcile(cfg: Config, live: dict[int, str]) -> None:
     """Make rules/routes/nft exactly match the set of live nodes."""
     have_rules = rule_tables(cfg)
+    mtus = path_mtus(cfg)
     for pid, gateway in live.items():
         table = cfg.table(pid)
         ensure_rule(table, have_rules)
-        ensure_route(table, cfg.interface, gateway)
+        ensure_route(table, cfg.interface, gateway, mtus.get(gateway))
 
     live_tables = {cfg.table(p) for p in live}
     for table in sorted(have_rules - live_tables):

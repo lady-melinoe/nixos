@@ -34,6 +34,10 @@ let
     pkgs.nftables
   ];
 
+  jumboUnderlay = lib.foldl' lib.max 1500 (
+    map (uplink: if uplink.mtu != null then uplink.mtu else 1500) config.melinoe.uplinks
+  );
+
   # What melnode dials: an address, without the port (that is cfg.port) or an IPv6 zone. The IPv6
   # pattern only checks the shape, the control plane checks the address itself.
   ipv4Octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
@@ -181,8 +185,26 @@ in
 
     mtu = mkOption {
       type = types.ints.between 576 65000;
-      default = 1416;
-      description = "WireGuard's 1420 minus melnode's 4-byte routing header, so a full-size packet fits a 1500-byte underlay.";
+      default = jumboUnderlay - 84;
+      defaultText = lib.literalExpression "(the largest uplink MTU, at least 1500) - 84";
+      description = ''
+        The device's MTU: the most any path through this node can carry. 84 is the encapsulation
+        over IPv6 (40 + 8 UDP + 32 WireGuard + 4 melnode), so 1416 fits a 1500-byte underlay.
+        Each link carries what its underlay route allows, capped at this, and a path what its
+        smallest link does: raising it on nodes with jumbo uplinks only makes their paths over
+        jumbo links larger.
+      '';
+    };
+
+    inlineCrypto = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Have the kernel module encrypt and decrypt in the context that hands it a packet, instead
+        of on its worker threads. Worth it on small VMs under a hypervisor CPU cap, where every
+        handoff to another vCPU costs out of the same budget (about +10% on Oracle's E2.1.Micro).
+        Read when the module loads.
+      '';
     };
 
     privateKeyFile = mkOption {
@@ -223,6 +245,7 @@ in
   config = lib.mkIf cfg.enable {
     boot.extraModulePackages = [ kmod ];
     boot.kernelModules = [ "melinoe-vpn" ];
+    boot.extraModprobeConfig = lib.mkIf cfg.inlineCrypto "options melinoe-vpn inline_crypto=1";
 
     # Let applications on the far side of mel0 take socket buffers big enough for
     # 10G-class flows (iperf3 -w 16M, UDP_GRO receivers); 4 MiB overflowed at ~10 Gbit/s.

@@ -76,6 +76,8 @@ type linkInfo struct {
 	RemoteDesiredMinTXMs  float64  `json:"remote_desired_min_tx_ms"`
 	RemoteRequiredMinRXMs float64  `json:"remote_required_min_rx_ms"`
 	RTTMs                 *float64 `json:"rtt_ms"`
+	MTU                   uint32   `json:"mtu"`
+	MeasuredMTU           uint32   `json:"measured_mtu"`
 	PrependCount          uint32   `json:"prepend_count"`
 	LastHandshakeSecAgo   *float64 `json:"last_handshake_seconds_ago"`
 	TxBytes               uint64   `json:"tx_bytes"`
@@ -107,6 +109,10 @@ func (l *Link) linkInfo(dp *dpproto.LinkInfo) linkInfo {
 
 	info.PeerID = l.id
 	info.PrependCount = l.prependCount
+	info.MTU = l.MTU()
+	if dp != nil {
+		info.MeasuredMTU = dp.MTU
+	}
 	info.PublicKey = keyToBase64(l.pubkey[:])
 	info.Endpoint = l.endpoint
 	if dp != nil {
@@ -155,6 +161,7 @@ type pathInfo struct {
 	Via      uint32   `json:"via"`
 	Path     []uint32 `json:"path"`
 	Length   int      `json:"length"`
+	MTU      uint32   `json:"mtu"`
 	Prefixes []string `json:"prefixes"`
 }
 
@@ -195,6 +202,7 @@ func (pv *PathVector) routesFrom() []routeInfo {
 				Via:      nid,
 				Path:     reversed(route.path),
 				Length:   len(route.path),
+				MTU:      min(route.mtu, pv.linkMTULocked(nid)),
 				Prefixes: prefixStrings(route.prefixes),
 			})
 		}

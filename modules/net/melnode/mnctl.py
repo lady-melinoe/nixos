@@ -164,6 +164,7 @@ def cmd_links(client):
                 l["prepend_count"],
                 "never" if hs is None else fmt_duration(hs) + " ago",
                 "-" if rtt is None else f"{rtt:.2f}ms",
+                l.get("mtu", "-"),
                 fmt_bytes(l["tx_bytes"]),
                 fmt_bytes(l["rx_bytes"]),
                 l["diag"],
@@ -172,8 +173,8 @@ def cmd_links(client):
     print(
         table(
             rows,
-            ["Peer", "State", "For", "Endpoint", "Prepend", "Handshake", "RTT", "Tx", "Rx", "Diag"],
-            ["<", "<", ">", "<", ">", ">", ">", ">", ">", "<"],
+            ["Peer", "State", "For", "Endpoint", "Prepend", "Handshake", "RTT", "MTU", "Tx", "Rx", "Diag"],
+            ["<", "<", ">", "<", ">", ">", ">", ">", ">", ">", "<"],
         )
     )
 
@@ -202,6 +203,7 @@ def cmd_routes(client, show_all):
             owner,
             "-" if path is None else path["via"],
             "-" if path is None else len(path["path"]),
+            "-" if path is None else path.get("mtu", "-"),
             "-" if path is None else " ".join(map(str, path["path"])),
             "",
             also,
@@ -222,11 +224,11 @@ def cmd_routes(client, show_all):
         also = " ".join(others)
 
         if owner is None:
-            rows.append(["  ", net, "-", "-", "-", "-", "", also])
+            rows.append(["  ", net, "-", "-", "-", "-", "-", "", also])
             continue
 
         if p.get("owner_is_local"):
-            rows.append(["*>", net, "local", "-", 0, "i", "", also])
+            rows.append(["*>", net, "local", "-", 0, "-", "i", "", also])
             n_paths += 1
             alts = []
         else:
@@ -245,7 +247,7 @@ def cmd_routes(client, show_all):
                 rows.append(path_row("", c, x, False))
                 n_paths += 1
         elif alts:
-            rows[-1][6] = f"+{len(alts)}"
+            rows[-1][7] = f"+{len(alts)}"
 
     for dest in sorted(paths_to):
         if dest not in claimed_dests and paths_to[dest]:
@@ -257,12 +259,12 @@ def cmd_routes(client, show_all):
     print("Owner / Next Hop / Path are node ids. Path: nearest neighbor first, origin last; i = local.")
     print("*> = forwarded via the prefix's winning owner." + ("" if show_all else "  Use -a for alternate paths."))
     print()
-    headers = ["", "Network", "Owner", "Next Hop", "Hops", "Path", "Alts", "Also claimed by"]
-    aligns = ["<", "<", "<", "<", ">", "<", ">", "<"]
+    headers = ["", "Network", "Owner", "Next Hop", "Hops", "MTU", "Path", "Alts", "Also claimed by"]
+    aligns = ["<", "<", "<", "<", ">", ">", "<", ">", "<"]
     if show_all:
-        rows = [r[:6] + r[7:] for r in rows]
-        headers = headers[:6] + headers[7:]
-        aligns = aligns[:6] + aligns[7:]
+        rows = [r[:7] + r[8:] for r in rows]
+        headers = headers[:7] + headers[8:]
+        aligns = aligns[:7] + aligns[8:]
     print(table(rows, headers, aligns))
     print()
     print(f"{n_prefixes} prefixes, {n_paths} paths shown")

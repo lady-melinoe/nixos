@@ -12,4 +12,6 @@
     "sd_mod"
   ];
   boot.kernelModules = [ "kvm-amd" ];
+
+  melinoe.melnode.inlineCrypto = true;
 }

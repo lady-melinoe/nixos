@@ -36,6 +36,7 @@ let
       name = lib.elemAt uplinkNames idx;
       bonded = lib.length uplink.interfaces > 1;
       primary = idx == 0 && uplink.gateway != null;
+      jumbo = uplink.mtu != null && uplink.mtu > 1500;
     in
     {
       netdevs = lib.optionalAttrs bonded {
@@ -55,12 +56,20 @@ let
         "10-${name}" = {
           matchConfig.Name = name;
           address = lib.optional (!uplink.dhcp) uplink.cidr;
-          gateway = lib.optional primary uplink.gateway;
+          gateway = lib.optional (primary && !jumbo) uplink.gateway;
+          # Past the gateway is the internet, at 1500.
+          routes = lib.optional (primary && jumbo) {
+            Gateway = uplink.gateway;
+            MTUBytes = 1500;
+          };
           dhcpV4Config = lib.mkIf uplink.dhcp {
             UseDNS = false;
             UseDomains = false;
           };
-          linkConfig.RequiredForOnline = if primary then "yes" else "no";
+          linkConfig = {
+            RequiredForOnline = if primary then "yes" else "no";
+          }
+          // lib.optionalAttrs jumbo { MTUBytes = toString uplink.mtu; };
           networkConfig = {
             IPv6AcceptRA = false;
             IPv4ReversePathFilter = "no";
@@ -185,6 +194,12 @@ in
                 default =
                   if config.network != null && !config.dhcp then externalNetworks.${config.network}.gateway else null;
                 defaultText = lib.literalExpression "melinoe.cluster.externalNetworks.<network>.gateway";
+              };
+              mtu = mkOption {
+                type = types.nullOr (types.ints.between 1280 65535);
+                default = if config.network != null then externalNetworks.${config.network}.mtu else null;
+                defaultText = lib.literalExpression "melinoe.cluster.externalNetworks.<network>.mtu";
+                description = "The interface's MTU, if larger than 1500: only the attached subnet gets it, the default route keeps 1500.";
               };
               publicIp = mkOption {
                 type = types.nullOr types.str;
