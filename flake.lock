@@ -101,11 +101,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796244519,
-        "narHash": "sha256-fK5AITchn2XX9L7pTyZOu/ZCYRacskG652R5nL1LLHo=",
+        "lastModified": 1796247789,
+        "narHash": "sha256-Wds5doj/YX6NH4Ho2iBOT8yI8GUzqbZGvdZZN4ba0ZQ=",
         "ref": "refs/heads/mommy",
-        "rev": "135e88364cd2721160ff7bc68aa57be073cd7504",
-        "revCount": 9,
+        "rev": "74cf45d96ac9713df9eca4bc8ed27745884a14a9",
+        "revCount": 11,
         "type": "git",
         "url": "https://gitlab.ucc.asn.au/melinoe/melinoe-vpn-kmod.git"
       },
