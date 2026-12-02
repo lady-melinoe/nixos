@@ -275,7 +275,11 @@ in
           assertion = melinoeLib.ip.inSubnet network.subnet endpoint;
           message = "melinoe.cluster.nodes: an endpoint on ${name} (${endpoint}) is outside its subnet ${network.subnet}.";
         }
-      ) (lib.concatMap (node: lib.optional (node.endpoint ? ${name}) node.endpoint.${name}) (lib.attrValues cfg.nodes))
+      ) (
+        lib.filter (endpoint: !melinoeLib.ip.isLinkLocal6 endpoint) (
+          lib.concatMap (node: lib.optional (node.endpoint ? ${name}) node.endpoint.${name}) (lib.attrValues cfg.nodes)
+        )
+      )
     ) cfg.externalNetworks
   );
 }

@@ -18,6 +18,8 @@ in
 {
   inherit prefixLength;
 
+  isLinkLocal6 = ip: builtins.match "[fF][eE][89abAB][0-9a-fA-F]:.*" ip != null;
+
   nodeAddress =
     cidr: id:
     let

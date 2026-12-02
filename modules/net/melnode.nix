@@ -41,7 +41,6 @@ let
     host:
     builtins.match "${ipv4Octet}\\.${ipv4Octet}\\.${ipv4Octet}\\.${ipv4Octet}" host != null
     || builtins.match "[0-9a-fA-F]*(:[0-9a-fA-F]*){2,7}(%[^%/[:space:]]+)?" host != null;
-  isLinkLocal6 = host: builtins.match "[fF][eE][89abAB][0-9a-fA-F]:.*" host != null;
 
   endpointOf =
     name: peer:
@@ -52,7 +51,14 @@ let
     if peer.endpoint != null then
       peer.endpoint
     else if shared != [ ] then
-      endpoints.${lib.head shared}
+      let
+        network = lib.head shared;
+        host = endpoints.${network};
+      in
+      if melinoeLib.ip.isLinkLocal6 host && !lib.hasInfix "%" host then
+        "${host}%${net.networkInterfaces.${network}}"
+      else
+        host
     else
       endpoints.default;
 
@@ -274,7 +280,7 @@ in
           }
           {
             assertion =
-              endpoint == null || !isIpLiteral endpoint || lib.hasInfix "%" endpoint == isLinkLocal6 endpoint;
+              endpoint == null || !isIpLiteral endpoint || lib.hasInfix "%" endpoint == melinoeLib.ip.isLinkLocal6 endpoint;
             message = "melinoe.melnode.peers: the endpoint for ${name} (${toString endpoint}): a link-local IPv6 address needs its interface as a zone (fe80::2%eth1), and no other address takes one.";
           }
         ]

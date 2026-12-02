@@ -181,7 +181,12 @@ in
               address = mkOption {
                 type = types.nullOr types.str;
                 default =
-                  if config.network != null && !config.dhcp && endpoints ? ${config.network} then
+                  if
+                    config.network != null
+                    && !config.dhcp
+                    && endpoints ? ${config.network}
+                    && !melinoeLib.ip.isLinkLocal6 endpoints.${config.network}
+                  then
                     endpoints.${config.network}
                   else
                     null;
@@ -240,6 +245,14 @@ in
         readOnly = true;
         default = uplinkNames;
         description = "Interface each uplink ends up on: its own, or bond<index> when bonded.";
+      };
+      networkInterfaces = mkOption {
+        type = types.attrsOf types.str;
+        readOnly = true;
+        default = lib.foldr (
+          pair: acc: if pair.network == null then acc else acc // { ${pair.network} = pair.name; }
+        ) { } (lib.zipListsWith (uplink: name: { inherit (uplink) network; inherit name; }) cfg uplinkNames);
+        description = "Interface each external network is on: that of the first uplink on it.";
       };
       externalNetworks = mkOption {
         type = types.listOf types.str;
