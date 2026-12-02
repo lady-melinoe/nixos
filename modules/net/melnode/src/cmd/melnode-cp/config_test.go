@@ -38,7 +38,10 @@ func TestValidateLinks(t *testing.T) {
 		{"wireguard style endpoint in brackets", func(c *Config) { c.Links[0].Endpoint = "[192.0.2.2:51820]:60198" }, "not an ip:port literal"},
 		{"hostname endpoint", func(c *Config) { c.Links[0].Endpoint = "peer.example.org:60198" }, "not an ip:port literal"},
 		{"endpoint without port", func(c *Config) { c.Links[0].Endpoint = "192.0.2.2" }, "not an ip:port literal"},
-		{"endpoint with a zone", func(c *Config) { c.Links[0].Endpoint = "[fe80::2%eth0]:60198" }, "zone"},
+		{"link-local endpoint with a zone", func(c *Config) { c.Links[0].Endpoint = "[fe80::2%eth0]:60198" }, ""},
+		{"link-local endpoint with a numeric zone", func(c *Config) { c.Links[0].Endpoint = "[fe80::2%3]:60198" }, ""},
+		{"link-local endpoint without a zone", func(c *Config) { c.Links[0].Endpoint = "[fe80::2]:60198" }, "needs a zone"},
+		{"global endpoint with a zone", func(c *Config) { c.Links[0].Endpoint = "[2001:db8::2%eth0]:60198" }, "only a link-local"},
 		{"endpoint with port 0", func(c *Config) { c.Links[0].Endpoint = "192.0.2.2:0" }, "port 0"},
 		{"all-zero peer key", func(c *Config) { c.Links[0].PeerPubkey = base64.StdEncoding.EncodeToString(make([]byte, 32)) }, "all zeros"},
 		{"two links with one key", func(c *Config) {

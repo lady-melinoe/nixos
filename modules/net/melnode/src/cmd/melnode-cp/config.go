@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"melnode/dpproto"
 )
 
 type LinkConfig struct {
@@ -146,8 +148,8 @@ func (c *Config) validate() error {
 			if err != nil {
 				return fmt.Errorf("[[link]] peerid %d: endpoint %q is not an ip:port literal (IPv6 as [addr]:port): %w", l.PeerID, l.Endpoint, err)
 			}
-			if ap.Addr().Zone() != "" {
-				return fmt.Errorf("[[link]] peerid %d: endpoint %q has a zone, which is not supported", l.PeerID, l.Endpoint)
+			if err := dpproto.CheckEndpointZone(ap); err != nil {
+				return fmt.Errorf("[[link]] peerid %d: %w", l.PeerID, err)
 			}
 			if ap.Port() == 0 {
 				return fmt.Errorf("[[link]] peerid %d: endpoint %q has port 0", l.PeerID, l.Endpoint)

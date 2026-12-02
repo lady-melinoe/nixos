@@ -34,13 +34,14 @@ let
     pkgs.nftables
   ];
 
-  # What melnode dials: an address, without the port (that is cfg.port) or an IPv6 zone. The IPv6
-  # pattern only checks the shape, the control plane checks the address itself.
+  # What melnode dials: an address, without the port (that is cfg.port), and with an interface as
+  # zone when link-local. The IPv6 pattern only checks the shape, the control plane checks the address itself.
   ipv4Octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
   isIpLiteral =
     host:
     builtins.match "${ipv4Octet}\\.${ipv4Octet}\\.${ipv4Octet}\\.${ipv4Octet}" host != null
-    || builtins.match "[0-9a-fA-F]*(:[0-9a-fA-F]*){2,7}" host != null;
+    || builtins.match "[0-9a-fA-F]*(:[0-9a-fA-F]*){2,7}(%[^%/[:space:]]+)?" host != null;
+  isLinkLocal6 = host: builtins.match "[fF][eE][89abAB][0-9a-fA-F]:.*" host != null;
 
   endpointOf =
     name: peer:
@@ -222,7 +223,7 @@ in
               endpoint = mkOption {
                 type = types.nullOr types.str;
                 default = null;
-                description = "Overrides the node's own endpoint. If neither this nor an endpoint the two nodes can use is set, the link is listen-only.";
+                description = "Overrides the node's own endpoint. If neither this nor an endpoint the two nodes can use is set, the link is listen-only. A link-local IPv6 endpoint names its interface as a zone, e.g. fe80::2%eth1.";
               };
               prependCount = mkOption {
                 type = types.ints.between 0 254;
@@ -269,7 +270,12 @@ in
           }
           {
             assertion = endpoint == null || isIpLiteral endpoint;
-            message = "melinoe.melnode.peers: the endpoint for ${name} (${toString endpoint}) must be an IPv4 or IPv6 address, without a port or zone: melnode does not resolve hostnames, and always dials ${toString cfg.port}.";
+            message = "melinoe.melnode.peers: the endpoint for ${name} (${toString endpoint}) must be an IPv4 or IPv6 address, without a port: melnode does not resolve hostnames, and always dials ${toString cfg.port}.";
+          }
+          {
+            assertion =
+              endpoint == null || !isIpLiteral endpoint || lib.hasInfix "%" endpoint == isLinkLocal6 endpoint;
+            message = "melinoe.melnode.peers: the endpoint for ${name} (${toString endpoint}): a link-local IPv6 address needs its interface as a zone (fe80::2%eth1), and no other address takes one.";
           }
         ]
       ) cfg.peers

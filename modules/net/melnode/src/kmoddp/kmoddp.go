@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
 	"sync"
 	"time"
 
@@ -65,6 +66,7 @@ const (
 	linkRemoteRxUs
 	linkRttUs
 	linkMtu
+	linkEndpointIfindex
 )
 
 const (
@@ -329,8 +331,18 @@ func (d *DP) LinkSet(m dpproto.LinkSet) error {
 		if err != nil {
 			return dpproto.Errorf(dpproto.CodeInvalid, "invalid endpoint %q (must be an ip:port literal): %v", m.Endpoint, err)
 		}
+		if err := dpproto.CheckEndpointZone(ap); err != nil {
+			return dpproto.Errorf(dpproto.CodeInvalid, "%v", err)
+		}
 		addr := ap.Addr().Unmap()
-		a = a.add(linkEndpointAddr, addr.AsSlice()).be16(linkEndpointPort, ap.Port())
+		a = a.add(linkEndpointAddr, addr.WithZone("").AsSlice()).be16(linkEndpointPort, ap.Port())
+		if zone := addr.Zone(); zone != "" {
+			idx, err := zoneIndex(zone)
+			if err != nil {
+				return dpproto.Errorf(dpproto.CodeNotFound, "endpoint %q: %v", m.Endpoint, err)
+			}
+			a = a.u32(linkEndpointIfindex, idx)
+		}
 	}
 	_, err := d.c.do(cmdLinkSet, 0, a)
 	return wrap(err, "link %d", m.PeerID)
@@ -346,6 +358,24 @@ func (d *DP) LinkDel(peerID uint32) error {
 	return wrap(err, "removing link %d", peerID)
 }
 
+func zoneIndex(zone string) (uint32, error) {
+	if n, err := strconv.ParseUint(zone, 10, 32); err == nil && n > 0 {
+		return uint32(n), nil
+	}
+	ifi, err := net.InterfaceByName(zone)
+	if err != nil {
+		return 0, fmt.Errorf("zone %q: %w", zone, err)
+	}
+	return uint32(ifi.Index), nil
+}
+
+func zoneName(idx uint32) string {
+	if ifi, err := net.InterfaceByIndex(int(idx)); err == nil {
+		return ifi.Name
+	}
+	return strconv.FormatUint(uint64(idx), 10)
+}
+
 func endpointString(p parsed) string {
 	port := p.u16be(linkEndpointPort)
 	b := p.bytes(linkEndpointAddr)
@@ -353,7 +383,11 @@ func endpointString(p parsed) string {
 	case 4:
 		return netip.AddrPortFrom(netip.AddrFrom4([4]byte(b)), port).String()
 	case 16:
-		return netip.AddrPortFrom(netip.AddrFrom16([16]byte(b)), port).String()
+		addr := netip.AddrFrom16([16]byte(b))
+		if idx := p.u32(linkEndpointIfindex); idx != 0 {
+			addr = addr.WithZone(zoneName(idx))
+		}
+		return netip.AddrPortFrom(addr, port).String()
 	}
 	return ""
 }

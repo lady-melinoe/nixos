@@ -6,6 +6,7 @@ package dpproto
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 )
 
 const (
@@ -27,6 +28,22 @@ func (e *Error) Error() string { return fmt.Sprintf("data plane: %s (errno %d)",
 
 func Errorf(code uint16, format string, args ...any) *Error {
 	return &Error{Code: code, Msg: fmt.Sprintf(format, args...)}
+}
+
+func EndpointNeedsZone(a netip.Addr) bool {
+	a = a.Unmap()
+	return a.Is6() && (a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsInterfaceLocalMulticast())
+}
+
+func CheckEndpointZone(ap netip.AddrPort) error {
+	zone, needs := ap.Addr().Zone(), EndpointNeedsZone(ap.Addr())
+	if needs && zone == "" {
+		return fmt.Errorf("link-local endpoint %s needs a zone, as [%s%%iface]:%d", ap, ap.Addr(), ap.Port())
+	}
+	if !needs && zone != "" {
+		return fmt.Errorf("endpoint %s has a zone, which only a link-local address takes", ap)
+	}
+	return nil
 }
 
 func IsCode(err error, code uint16) bool {
