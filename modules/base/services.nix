@@ -17,10 +17,9 @@
 
   services.iperf3.enable = true;
   melinoe.firewall.meshPorts = {
-    tcp = [ 5201 ];
+    tcp = [ 5201 61208 ];
     udp = [ 5201 ];
   };
-
   services.glances = {
     enable = true;
     # These test files start a server and sleep a fixed 5s instead of polling
