@@ -22,9 +22,8 @@ const (
 	rtTableMain = 254
 )
 
-// hostOps is what the router does to the host: the device (one, with a neighbour entry for every
-// node that can be reached, which maps the address routes to it go via to its id), the data plane's
-// routes and the kernel's.
+// hostOps is what the router does to the host: the device, the data plane's routes and the
+// kernel's.
 type hostOps interface {
 	Ready() bool
 	EnsureDevice() error
@@ -163,7 +162,7 @@ func (r *Router) reconcileOnce() (retry bool) {
 	havePeer := make(map[uint32]bool)
 	peers, err := h.Peers()
 	if err != nil {
-		r.node.log.Errorf("router: listing the nodes with a neighbour entry (will retry): %v", err)
+		r.node.log.Errorf("router: listing the nodes set up (will retry): %v", err)
 		return true
 	}
 	for _, id := range peers {
@@ -300,33 +299,17 @@ func (h *realHost) device() (dpproto.DeviceInfo, error) {
 	return h.r.dev, nil
 }
 
-// Peers lists the nodes that have a neighbour entry on the device: the entry's link address is
-// the node's id.
+// Peers lists the nodes set up on the device.
 func (h *realHost) Peers() ([]uint32, error) {
-	dev, err := h.device()
-	if err != nil {
-		return nil, err
-	}
-	neighs, err := netlink.NeighList(int(dev.IfIndex), netlink.FAMILY_V6)
-	if err != nil {
-		return nil, err
-	}
-	nexthops := make(map[uint32]string, len(neighs))
-	ids := make([]uint32, 0, len(neighs))
-	for _, n := range neighs {
-		if n.State&netlink.NUD_PERMANENT == 0 || len(n.HardwareAddr) != 1 || n.IP.String() != nodeNexthop(uint32(n.HardwareAddr[0])) {
-			continue
-		}
-		id := uint32(n.HardwareAddr[0])
-		nexthops[id] = n.IP.String()
-		ids = append(ids, id)
-	}
 	h.r.hostMu.Lock()
+	defer h.r.hostMu.Unlock()
+	nexthops := make(map[uint32]string, len(h.r.hooked))
+	ids := make([]uint32, 0, len(h.r.hooked))
 	for id := range h.r.hooked {
 		nexthops[id] = nodeNexthop(id)
+		ids = append(ids, id)
 	}
 	h.r.nexthops = nexthops
-	h.r.hostMu.Unlock()
 	return ids, nil
 }
 

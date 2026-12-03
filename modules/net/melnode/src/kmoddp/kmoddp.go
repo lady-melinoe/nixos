@@ -59,7 +59,7 @@ const (
 	linkLivenessState
 	linkLivenessDiag
 	linkLivenessSeq
-	linkPassive
+	linkPhase
 	linkLocalDisc
 	linkRemoteDisc
 	linkRemoteTxUs
@@ -415,7 +415,7 @@ func (d *DP) LinkList() ([]dpproto.LinkInfo, error) {
 			LivenessState:         p.u8(linkLivenessState),
 			LivenessDiag:          p.u8(linkLivenessDiag),
 			LivenessSeq:           p.u32(linkLivenessSeq),
-			Passive:               p.u8(linkPassive) != 0,
+			Phase:                 p.u8(linkPhase),
 			LocalDiscriminator:    p.u32(linkLocalDisc),
 			RemoteDiscriminator:   p.u32(linkRemoteDisc),
 			RemoteDesiredMinTXUs:  p.u32(linkRemoteTxUs),

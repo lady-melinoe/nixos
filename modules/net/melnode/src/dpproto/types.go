@@ -87,7 +87,7 @@ type LinkInfo struct {
 	LivenessDiag          uint8
 	LivenessSeq           uint32
 	LivenessValid         bool
-	Passive               bool
+	Phase                 uint8
 	LocalDiscriminator    uint32
 	RemoteDiscriminator   uint32
 	RemoteDesiredMinTXUs  uint32

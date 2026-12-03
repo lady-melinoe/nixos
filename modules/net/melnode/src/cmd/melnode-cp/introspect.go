@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"time"
@@ -69,7 +70,7 @@ type linkInfo struct {
 	PublicKey             string   `json:"public_key"`
 	State                 string   `json:"state"`
 	StateForSeconds       float64  `json:"state_for_seconds"`
-	Passive               bool     `json:"passive,omitempty"`
+	Phase                 string   `json:"phase,omitempty"`
 	Diag                  string   `json:"diag"`
 	LocalDiscriminator    uint32   `json:"local_discriminator"`
 	RemoteDiscriminator   uint32   `json:"remote_discriminator"`
@@ -84,6 +85,15 @@ type linkInfo struct {
 	RxBytes               uint64   `json:"rx_bytes"`
 }
 
+var phaseNames = [...]string{"idle", "established", "rekeying", "connecting", "searching", "dormant"}
+
+func phaseName(p uint8) string {
+	if int(p) < len(phaseNames) {
+		return phaseNames[p]
+	}
+	return fmt.Sprintf("phase-%d", p)
+}
+
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
 func (l *Link) linkInfo(dp *dpproto.LinkInfo) linkInfo {
@@ -96,7 +106,7 @@ func (l *Link) linkInfo(dp *dpproto.LinkInfo) linkInfo {
 	}
 	m.mu.Unlock()
 	if dp != nil {
-		info.Passive = dp.Passive
+		info.Phase = phaseName(dp.Phase)
 		info.LocalDiscriminator = dp.LocalDiscriminator
 		info.RemoteDiscriminator = dp.RemoteDiscriminator
 		info.RemoteDesiredMinTXMs = float64(dp.RemoteDesiredMinTXUs) / 1000
