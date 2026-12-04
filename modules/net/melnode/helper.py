@@ -1,8 +1,8 @@
 """melnode-helper: the glue between melnode and the rest of the host.
 
-melnode itself only builds the mesh and creates one network device, whose neighbour table has an
-entry (permanent, link address = the node's id) for every node it can reach; routes to a node go
-via the node's address on that device. Everything the old melinoe-route daemon did *around* that
+melnode itself only builds the mesh and creates one network device; routes to a node go via the
+node's link-local address fe80::<id> on that device, and melnode installs at least one route
+(proto 198) via that address for every node it can reach. Everything the old melinoe-route daemon did *around* that
 lives here instead:
 
   hook-create <peerid> <ifname> <gateway>
@@ -15,8 +15,8 @@ lives here instead:
       set up.
 
   hook-destroy <peerid> <ifname> <gateway>
-      melnode peerDestroyHookBin: undo the above (runs after the neighbour
-      entry is gone).
+      melnode peerDestroyHookBin: undo the above (runs once the node is
+      unreachable).
 
   daemon
       Long-running. Every tick it:
@@ -140,10 +140,13 @@ def ensure_rule(table: int, have: set[int] | None = None) -> None:
     )
 
 
-def path_mtus(cfg: Config) -> dict[str, int]:
-    routes = run_json(["ip", "-4", "-j", "-d", "route", "show", "table", "main", "proto", ROUTE_PROTO, "dev", cfg.interface])
+def mesh_routes(cfg: Config) -> list | None:
+    return run_json(["ip", "-4", "-j", "-d", "route", "show", "table", "main", "proto", ROUTE_PROTO, "dev", cfg.interface])
+
+
+def path_mtus(routes: list) -> dict[str, int]:
     out: dict[str, int] = {}
-    for r in routes or []:
+    for r in routes:
         via = r.get("via") or {}
         mtu = next((m["mtu"] for m in r.get("metrics", []) if isinstance(m, dict) and "mtu" in m), None)
         if via.get("family") == "inet6" and via.get("host") and mtu:
@@ -274,29 +277,34 @@ def teardown_peer(cfg: Config, peer_id: int, ifname: str, gateway: str) -> None:
     log.info("tore down peer %d (%s via %s): table/mark %d", peer_id, ifname, gateway, table)
 
 
-def live_peers(cfg: Config) -> dict[int, str] | None:
-    """peer id -> gateway for every node with a permanent neighbour entry on the device."""
-    neighs = run_json(["ip", "-6", "-j", "neigh", "show", "dev", cfg.interface])
-    if neighs is None:
+def node_of(gateway: str) -> int | None:
+    """The node id of a gateway fe80::<id>, or None if it isn't one."""
+    try:
+        addr = int(ipaddress.IPv6Address(gateway))
+    except ValueError:
         return None
+    pid = addr & 0xFFFF
+    if addr >> 16 != 0xFE80 << 96 or pid > MAX_PEER_ID:
+        return None
+    return pid
+
+
+def live_peers(routes: list) -> dict[int, str]:
+    """peer id -> gateway for every node melnode routes something via."""
     out: dict[int, str] = {}
-    for n in neighs:
-        lladdr = n.get("lladdr", "")
-        if "PERMANENT" not in n.get("state", []) or not n.get("dst") or len(lladdr) != 2:
+    for r in routes:
+        via = r.get("via") or {}
+        if via.get("family") != "inet6" or not via.get("host"):
             continue
-        try:
-            pid = int(lladdr, 16)
-        except ValueError:
-            continue
-        if 0 <= pid <= MAX_PEER_ID:
-            out[pid] = n["dst"]
+        pid = node_of(via["host"])
+        if pid is not None:
+            out[pid] = via["host"]
     return out
 
 
-def full_reconcile(cfg: Config, live: dict[int, str]) -> None:
+def full_reconcile(cfg: Config, live: dict[int, str], mtus: dict[str, int]) -> None:
     """Make rules/routes/nft exactly match the set of live nodes."""
     have_rules = rule_tables(cfg)
-    mtus = path_mtus(cfg)
     for pid, gateway in live.items():
         table = cfg.table(pid)
         ensure_rule(table, have_rules)
@@ -448,10 +456,11 @@ def daemon(cfg: Config) -> int:
 
     while not stop.is_set():
         try:
-            live = live_peers(cfg)
-            if live is not None:
+            routes = mesh_routes(cfg)
+            if routes is not None:
+                live = live_peers(routes)
                 if live != known or tick % cfg.full_resync_ticks == 0:
-                    full_reconcile(cfg, live)
+                    full_reconcile(cfg, live, path_mtus(routes))
                 known = live
 
             desired = desired_prefixes(cfg)
