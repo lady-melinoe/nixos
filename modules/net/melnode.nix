@@ -29,11 +29,6 @@ let
   };
   kmod = config.boot.kernelPackages.callPackage (inputs.melinoe-vpn-kmod + "/nix/kmod.nix") { };
 
-  toolPath = [
-    pkgs.iproute2
-    pkgs.nftables
-  ];
-
   # What melnode dials: an address, without the port (that is cfg.port), and with an interface as
   # zone when link-local. The IPv6 pattern only checks the shape, the control plane checks the address itself.
   ipv4Octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
@@ -81,10 +76,6 @@ let
     ) cfg.peers
   );
 
-  helper = pkgs.writers.writePython3Bin "melnode-helper" { doCheck = false; } (
-    builtins.readFile ./melnode/helper.py
-  );
-
   routeMirror = pkgs.writers.writePython3Bin "melinoe-uplink-routes" {
     libraries = [ pkgs.python3Packages.pyroute2 ];
     doCheck = false;
@@ -93,34 +84,6 @@ let
   mnctl = pkgs.writers.writePython3Bin "mnctl" { doCheck = false; } (
     builtins.readFile ./melnode/mnctl.py
   );
-
-  helperConfig = pkgs.writeText "melnode-helper.json" (
-    builtins.toJSON {
-      node_id = config.melinoe.node.id;
-      table_base = net.outboundMarkBase;
-      inherit interface;
-      control_socket = controlSocket;
-      pub_ips = net.publicPrefixes;
-      extra_routes = lib.unique (
-        cfg.extraRoutes
-        ++ lib.concatMap (network: cluster.externalNetworks.${network}.routes) net.externalNetworks
-        ++ map (vhost: "${vhost.vip}/32") (
-          lib.filter (vhost: vhost.advertise && lib.elem vhost.via net.externalNetworks) (
-            lib.attrValues cluster.vhosts
-          )
-        )
-      );
-      vm_iface_prefix = "vm-";
-    }
-  );
-
-  helperCmd = "${helper}/bin/melnode-helper --config ${helperConfig}";
-
-  hook =
-    kind:
-    pkgs.writeShellScript "melnode-peer-${kind}-hook" ''
-      exec ${helperCmd} hook-${kind} "$@"
-    '';
 
   controlPlaneConfig = (pkgs.formats.toml { }).generate "melnode-cp.toml" {
     localID = config.melinoe.node.id;
@@ -132,8 +95,21 @@ let
     identityPrefix = "${config.melinoe.node.address}/32";
     inherit controlSocket;
     introspectListen = ":${toString cfg.introspectPort}";
-    peerCreateHookBin = "${hook "create"}";
-    peerDestroyHookBin = "${hook "destroy"}";
+    peerTableBase = net.outboundMarkBase;
+    nftTable = "inet mangle";
+    nftPeerMarkSet = "melinoe_peer_marks";
+    nftPeerIdMap = "melinoe_peer_ids";
+    advertise = lib.unique (
+      net.publicPrefixes
+      ++ cfg.extraRoutes
+      ++ lib.concatMap (network: cluster.externalNetworks.${network}.routes) net.externalNetworks
+      ++ map (vhost: "${vhost.vip}/32") (
+        lib.filter (vhost: vhost.advertise && lib.elem vhost.via net.externalNetworks) (
+          lib.attrValues cluster.vhosts
+        )
+      )
+    );
+    advertiseInterfacePrefix = "vm-";
     link = links;
   };
 
@@ -309,7 +285,7 @@ in
         service
         afterInetSetup
         {
-          description = "melnode control plane (liveness, path-vector routing, host integration)";
+          description = "melnode control plane (liveness, path-vector routing, per-node policy routing, prefix advertisement)";
           after = [
             "melinoe-uplink-routes.service"
             "nftables.service"
@@ -319,26 +295,11 @@ in
             "nftables.service"
           ];
           stopIfChanged = false;
-          path = toolPath;
+          path = [ pkgs.nftables ];
           serviceConfig = {
             ExecStart = "${package}/bin/melnode-cp -config ${controlPlaneConfig}";
             RuntimeDirectory = "melnode";
           };
-        }
-      ];
-
-      melnode-helper = lib.mkMerge [
-        service
-        {
-          description = "melnode helper (route advertisement, per-node policy routing)";
-          after = [
-            "melnode-cp.service"
-            "nftables.service"
-          ];
-          wants = [ "melnode-cp.service" ];
-          stopIfChanged = false;
-          path = toolPath;
-          serviceConfig.ExecStart = "${helperCmd} daemon";
         }
       ];
     };

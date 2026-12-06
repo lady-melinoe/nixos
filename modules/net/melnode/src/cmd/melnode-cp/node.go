@@ -16,15 +16,16 @@ type Node struct {
 	localID uint32
 	log     *Logger
 
-	device   dpproto.DeviceSet
+	device dpproto.DeviceSet
 
 	// dial opens a data plane; tests replace it.
 	dial    func(onPunt func(dpproto.Punt), onLiveness func(dpproto.LivenessEvent)) (dpproto.Datapath, error)
 	verbose bool
 
-	router     *Router
-	pathVector *PathVector
-	links      map[uint32]*Link
+	router        *Router
+	localPrefixes *localPrefixes
+	pathVector    *PathVector
+	links         map[uint32]*Link
 
 	mtu atomic.Int32
 
@@ -102,7 +103,16 @@ func newNode(cfg *Config, verbose bool) (*Node, error) {
 		parsed, _ := parsePrefix(cfg.IdentityPrefix)
 		identityPrefix = &parsed
 	}
-	n.router = newRouter(n, n.localID, identityPrefix, cfg.PeerCreateHookBin, cfg.PeerDestroyHookBin)
+	n.router = newRouter(n, n.localID, identityPrefix, newPeerPolicy(cfg))
+	n.localPrefixes = &localPrefixes{ifacePrefix: cfg.AdvertiseInterfacePrefix, exclude: identityPrefix, current: make(map[pvPrefix]bool)}
+	for _, s := range cfg.Advertise {
+		p, ok := maskedPrefix(s)
+		if !ok {
+			log.Printf("advertise: ignoring %q, not an IPv4 address or prefix", s)
+			continue
+		}
+		n.localPrefixes.static = append(n.localPrefixes.static, p)
+	}
 
 	for _, lc := range cfg.Links {
 		pub, _ := parsePubKeyBase64(lc.PeerPubkey)

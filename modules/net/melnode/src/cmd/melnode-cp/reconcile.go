@@ -30,8 +30,9 @@ type hostOps interface {
 	Peers() ([]uint32, error)
 	// PeerNexthop is the link-local address routes to a node go via.
 	PeerNexthop(peerID uint32) (string, bool)
-	EnsurePeer(peerID uint32) error
+	EnsurePeer(peerID, mtu uint32) error
 	DestroyPeer(peerID uint32)
+	SyncPeers(mtus map[uint32]uint32, gc bool) error
 	ProgramRoutes(routes map[uint32]uint32) error
 	ListRoutes() (map[pvPrefix]kernelRoute, error)
 	ReplaceRoute(p pvPrefix, r kernelRoute) error
@@ -168,8 +169,12 @@ func (r *Router) reconcileOnce() (retry bool) {
 	for _, id := range peers {
 		havePeer[id] = true
 	}
+	var mtus map[uint32]uint32
+	if r.peerMTUs != nil {
+		mtus = r.peerMTUs()
+	}
 	for _, d := range wantDests {
-		if err := h.EnsurePeer(d); err != nil {
+		if err := h.EnsurePeer(d, mtus[d]); err != nil {
 			// Retried with a growing backoff; a cause that keeps failing is logged once.
 			if msg := err.Error(); r.peerErr[d] != msg {
 				r.peerErr[d] = msg
@@ -198,6 +203,10 @@ func (r *Router) reconcileOnce() (retry bool) {
 		if !inTable[id] {
 			h.DestroyPeer(id)
 		}
+	}
+	if err := h.SyncPeers(mtus, !hold); err != nil {
+		r.node.log.Errorf("router: healing per-node policy routing (will retry): %v", err)
+		retry = true
 	}
 
 	var want map[pvPrefix]prefixTarget
@@ -303,9 +312,9 @@ func (h *realHost) device() (dpproto.DeviceInfo, error) {
 func (h *realHost) Peers() ([]uint32, error) {
 	h.r.hostMu.Lock()
 	defer h.r.hostMu.Unlock()
-	nexthops := make(map[uint32]string, len(h.r.hooked))
-	ids := make([]uint32, 0, len(h.r.hooked))
-	for id := range h.r.hooked {
+	nexthops := make(map[uint32]string, len(h.r.setUp))
+	ids := make([]uint32, 0, len(h.r.setUp))
+	for id := range h.r.setUp {
 		nexthops[id] = nodeNexthop(id)
 		ids = append(ids, id)
 	}
@@ -320,10 +329,10 @@ func (h *realHost) PeerNexthop(peerID uint32) (string, bool) {
 	return n, ok
 }
 
-func (h *realHost) EnsurePeer(peerID uint32) error {
+func (h *realHost) EnsurePeer(peerID, mtu uint32) error {
 	h.r.hostMu.Lock()
 	_, exists := h.r.nexthops[peerID]
-	ready := exists && h.r.hooked[peerID]
+	ready := exists && h.r.setUp[peerID]
 	h.r.hostMu.Unlock()
 	if ready {
 		return nil
@@ -337,28 +346,45 @@ func (h *realHost) EnsurePeer(peerID uint32) error {
 	h.r.nexthops[peerID] = gw
 	h.r.hostMu.Unlock()
 
-	if err := h.r.runPeerHook("create", h.r.peerCreateHookBin, peerID, dev.Name, gw); err != nil {
-		return fmt.Errorf("setting up node %d: %w", peerID, err)
+	if p := h.r.policy; p != nil {
+		if err := p.setup(dev, peerID, mtu); err != nil {
+			return fmt.Errorf("setting up node %d: %w", peerID, err)
+		}
+		h.r.node.log.Verbosef("router: set up peerid %d (via %s, table/mark %d)", peerID, gw, p.table(peerID))
 	}
 	h.r.hostMu.Lock()
-	h.r.hooked[peerID] = true
+	h.r.setUp[peerID] = true
 	h.r.hostMu.Unlock()
 	return nil
 }
 
 func (h *realHost) DestroyPeer(peerID uint32) {
 	h.r.hostMu.Lock()
-	gw, had := h.r.nexthops[peerID]
+	_, had := h.r.nexthops[peerID]
 	delete(h.r.nexthops, peerID)
-	delete(h.r.hooked, peerID)
-	dev := h.r.dev
+	delete(h.r.setUp, peerID)
 	h.r.hostMu.Unlock()
 
 	if had {
-		if err := h.r.runPeerHook("destroy", h.r.peerDestroyHookBin, peerID, dev.Name, gw); err != nil {
-			h.r.node.log.Errorf("router: %v (peerid %d, %s)", err, peerID, dev.Name)
-		}
+		h.r.teardownPeer(peerID)
 	}
+}
+
+func (h *realHost) SyncPeers(mtus map[uint32]uint32, gc bool) error {
+	if h.r.policy == nil {
+		return nil
+	}
+	dev, err := h.device()
+	if err != nil {
+		return err
+	}
+	h.r.hostMu.Lock()
+	want := make(map[uint32]uint32, len(h.r.setUp))
+	for id := range h.r.setUp {
+		want[id] = mtus[id]
+	}
+	h.r.hostMu.Unlock()
+	return h.r.policy.sync(dev, want, gc)
 }
 
 func (h *realHost) ProgramRoutes(want map[uint32]uint32) error {

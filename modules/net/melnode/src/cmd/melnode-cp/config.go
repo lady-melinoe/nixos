@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -32,10 +33,13 @@ type Config struct {
 	// the node'"'"'s link-local address fe80::<id>, which the data plane maps to the node'"'"'s id.
 	Interface string `toml:"interface"`
 
-	// The hooks run when a node becomes reachable and when it stops being, with its id, the
-	// device'"'"'s name and the address routes to it go via.
-	PeerCreateHookBin  string `toml:"peerCreateHookBin"`
-	PeerDestroyHookBin string `toml:"peerDestroyHookBin"`
+	PeerTableBase  int    `toml:"peerTableBase"`
+	NftTable       string `toml:"nftTable"`
+	NftPeerMarkSet string `toml:"nftPeerMarkSet"`
+	NftPeerIDMap   string `toml:"nftPeerIdMap"`
+
+	Advertise                []string `toml:"advertise"`
+	AdvertiseInterfacePrefix string   `toml:"advertiseInterfacePrefix"`
 
 	IdentityPrefix string `toml:"identityPrefix"`
 
@@ -114,6 +118,21 @@ func (c *Config) validate() error {
 	if c.IdentityPrefix != "" {
 		if _, ok := parsePrefix(c.IdentityPrefix); !ok {
 			return fmt.Errorf("identityPrefix %q is not a valid IPv4 prefix without host bits (e.g. \"10.99.0.1/32\")", c.IdentityPrefix)
+		}
+	}
+	if c.PeerTableBase < 0 || c.PeerTableBase > 0xffffffff-maxPeerID {
+		return fmt.Errorf("peerTableBase must be 0 (off) or leave room for %d tables in a uint32, got %d", maxPeerID+1, c.PeerTableBase)
+	}
+	nft := []string{c.NftTable, c.NftPeerMarkSet, c.NftPeerIDMap}
+	if set := len(slices.DeleteFunc(slices.Clone(nft), func(s string) bool { return s == "" })); set != 0 && set != len(nft) {
+		return fmt.Errorf("nftTable, nftPeerMarkSet and nftPeerIdMap are set together or not at all")
+	}
+	if c.NftTable != "" {
+		if c.PeerTableBase == 0 {
+			return fmt.Errorf("nftTable needs peerTableBase")
+		}
+		if len(strings.Fields(c.NftTable)) != 2 {
+			return fmt.Errorf("nftTable %q must be \"<family> <name>\"", c.NftTable)
 		}
 	}
 	seenLinks := map[int]bool{}

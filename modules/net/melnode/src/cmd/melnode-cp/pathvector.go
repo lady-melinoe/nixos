@@ -216,6 +216,7 @@ func newPathVector(node *Node, localID uint32) *PathVector {
 	pv.failLink = pv.resetLink
 	if node.router != nil {
 		node.router.desiredPrefixes = pv.snapshotPrefixOwners
+		node.router.peerMTUs = pv.snapshotPathMTUs
 	}
 	return pv
 }
@@ -225,6 +226,10 @@ func (pv *PathVector) Start() {
 	pv.node.router.StartReconciler(pv.stopCh, &pv.wg)
 	pv.wg.Add(1)
 	go pv.timerLoop()
+	if pv.node.localPrefixes != nil {
+		pv.wg.Add(1)
+		go pv.localPrefixLoop()
+	}
 }
 
 func (pv *PathVector) Stop() {
@@ -330,6 +335,16 @@ func (pv *PathVector) snapshotPrefixOwners() map[pvPrefix]prefixTarget {
 			t.mtu = pv.best[o].mtu
 		}
 		out[p] = t
+	}
+	return out
+}
+
+func (pv *PathVector) snapshotPathMTUs() map[uint32]uint32 {
+	pv.mu.Lock()
+	defer pv.mu.Unlock()
+	out := make(map[uint32]uint32, len(pv.best))
+	for dest, route := range pv.best {
+		out[dest] = route.mtu
 	}
 	return out
 }

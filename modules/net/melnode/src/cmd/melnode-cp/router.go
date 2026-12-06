@@ -18,8 +18,8 @@ type Router struct {
 
 	identityPrefix *pvPrefix
 
-	peerCreateHookBin  string
-	peerDestroyHookBin string
+	policy   *peerPolicy
+	peerMTUs func() map[uint32]uint32
 
 	mu         sync.RWMutex
 	routeTable map[uint32]uint32
@@ -29,21 +29,20 @@ type Router struct {
 	dev           dpproto.DeviceInfo
 	devConfigured uint32
 	nexthops      map[uint32]string
-	hooked        map[uint32]bool
+	setUp         map[uint32]bool
 
 	reconcilerState
 }
 
-func newRouter(node *Node, localID uint32, identityPrefix *pvPrefix, createHook, destroyHook string) *Router {
+func newRouter(node *Node, localID uint32, identityPrefix *pvPrefix, policy *peerPolicy) *Router {
 	r := &Router{
-		node:               node,
-		localID:            localID,
-		identityPrefix:     identityPrefix,
-		peerCreateHookBin:  createHook,
-		peerDestroyHookBin: destroyHook,
-		routeTable:         make(map[uint32]uint32),
-		nexthops:           make(map[uint32]string),
-		hooked:             make(map[uint32]bool),
+		node:           node,
+		localID:        localID,
+		identityPrefix: identityPrefix,
+		policy:         policy,
+		routeTable:     make(map[uint32]uint32),
+		nexthops:       make(map[uint32]string),
+		setUp:          make(map[uint32]bool),
 	}
 	r.reconcilerState.init(r)
 	return r
@@ -76,8 +75,8 @@ func (r *Router) configureDevice(dev dpproto.DeviceInfo) error {
 			first = err
 		}
 	}
-	for k, v := range map[string]string{"addr_gen_mode": "1", "router_solicitations": "0", "accept_ra": "0", "dad_transmits": "0"} {
-		p := fmt.Sprintf("/proc/sys/net/ipv6/conf/%s/%s", dev.Name, k)
+	for k, v := range map[string]string{"ipv6/conf/%s/addr_gen_mode": "1", "ipv6/conf/%s/router_solicitations": "0", "ipv6/conf/%s/accept_ra": "0", "ipv6/conf/%s/dad_transmits": "0", "ipv4/conf/%s/rp_filter": "0"} {
+		p := "/proc/sys/net/" + fmt.Sprintf(k, dev.Name)
 		if err := os.WriteFile(p, []byte(v), 0); err != nil {
 			keep(fmt.Errorf("setting %s: %w", p, err))
 		}
@@ -103,7 +102,7 @@ func (r *Router) configureDevice(dev dpproto.DeviceInfo) error {
 func (r *Router) attach() {
 	r.hostMu.Lock()
 	r.nexthops = make(map[uint32]string)
-	r.hooked = make(map[uint32]bool)
+	r.setUp = make(map[uint32]bool)
 	r.devConfigured = 0
 	r.hostMu.Unlock()
 	r.startHold()
@@ -112,17 +111,22 @@ func (r *Router) attach() {
 
 func (r *Router) detach() {
 	r.hostMu.Lock()
-	done := make(map[uint32]string, len(r.hooked))
-	for id := range r.hooked {
-		done[id] = r.nexthops[id]
-	}
-	name := r.dev.Name
+	done := sortedIDs(r.setUp)
 	r.nexthops = make(map[uint32]string)
-	r.hooked = make(map[uint32]bool)
+	r.setUp = make(map[uint32]bool)
 	r.hostMu.Unlock()
-	for id, gw := range done {
-		if err := r.runPeerHook("destroy", r.peerDestroyHookBin, id, name, gw); err != nil {
-			r.node.log.Errorf("router: %v (peerid %d, %s)", err, id, name)
-		}
+	for _, id := range done {
+		r.teardownPeer(id)
+	}
+}
+
+func (r *Router) teardownPeer(id uint32) {
+	if r.policy == nil {
+		return
+	}
+	if err := r.policy.teardown(id); err != nil {
+		r.node.log.Errorf("router: tearing down peerid %d: %v", id, err)
+	} else {
+		r.node.log.Verbosef("router: tore down peerid %d (table/mark %d)", id, r.policy.table(id))
 	}
 }
