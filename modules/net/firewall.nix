@@ -14,7 +14,6 @@ let
   ctMarkVia = 998;
   ctMarkUplink = 999;
   hairpinSnatAddress = "198.18.255.254";
-  hiddenHopTtl = 62;
 
   quote = name: ''"${name}"'';
   set = items: "{ ${lib.concatStringsSep ", " items} }";
@@ -188,7 +187,6 @@ let
         "type route hook output priority mangle;"
         "ct direction reply ct mark ${toString ctMarkUplink} meta mark set ${uplinkMark}"
         "ct direction reply ct mark @melinoe_peer_marks meta mark set ct mark"
-        "ct mark ${toString ctMarkVia} meta mark != ${localOutboundMark} ip ttl set ${toString hiddenHopTtl}"
       ])
     ])
   ];
