@@ -3,6 +3,10 @@ let
   inherit (lib) mkOption types;
   cfg = config.melinoe.disk;
 
+  devices = lib.toList cfg.device;
+  multi = lib.length devices > 1;
+  arrayLabel = "array";
+
   efi = {
     name = "EFI";
     type = "EF00";
@@ -23,12 +27,13 @@ let
   subvolumes = {
     "/@root" = {
       mountpoint = "/";
-      mountOptions = [
-        "compress-force=zstd:2"
-        "ssd"
-        "discard=async"
-        "space_cache=v2"
-      ];
+      mountOptions =
+        lib.optionals (!multi) [
+          "compress-force=zstd:2"
+          "ssd"
+          "discard=async"
+        ]
+        ++ [ "space_cache=v2" ];
     };
     "/@home" = {
       mountpoint = "/home";
@@ -38,18 +43,64 @@ let
       mountpoint = "/nix";
       mountOptions = [ "noatime" ];
     };
+    "/@array".mountpoint = "/array";
+  }
+  // lib.optionalAttrs (!multi) {
     "/@swap" = {
       mountpoint = "/.swap";
       swap.swapfile.size = cfg.swapSize;
     };
-    "/@array".mountpoint = "/array";
   };
 
   isExternal = subvolume: subvolume ? mountpoint && cfg.externalMounts ? ${subvolume.mountpoint};
+
+  localSubvolumes = lib.filterAttrs (_: subvolume: !isExternal subvolume) subvolumes;
+
+  btrfs = extraArgs: {
+    type = "btrfs";
+    inherit extraArgs;
+    mountpoint = "/btrfs";
+    mountOptions = [
+      "defaults"
+      "subvolid=5"
+    ];
+    subvolumes = lib.mapAttrs (_: subvolume: if isExternal subvolume then { } else subvolume) subvolumes;
+  };
+
+  single.main = {
+    type = "disk";
+    device = lib.head devices;
+    content = {
+      type = "gpt";
+      partitions =
+        (if cfg.boot == "efi" then { EFI = efi; } else { GRUB = biosBoot; })
+        // {
+          root = {
+            name = cfg.rootName;
+            size = cfg.rootSize;
+            content = btrfs [ ];
+          };
+        }
+        // cfg.extraPartitions;
+    };
+  };
+
+  array.array = {
+    type = "disk";
+    device = lib.last devices;
+    content = btrfs (
+      [
+        "-L ${arrayLabel}"
+        "-d raid1"
+        "-m raid1"
+      ]
+      ++ lib.init devices
+    );
+  };
 in
 {
   options.melinoe.disk = {
-    device = mkOption { type = types.nullOr types.str; };
+    device = mkOption { type = types.either types.str (types.nonEmptyListOf types.str); };
     boot = mkOption {
       type = types.enum [
         "efi"
@@ -113,35 +164,24 @@ in
     };
   };
 
-  config.disko.devices =
-    lib.optionalAttrs (cfg.device != null) {
-      disk.main = {
-        type = "disk";
-        inherit (cfg) device;
-        content = {
-          type = "gpt";
-          partitions =
-            (if cfg.boot == "efi" then { EFI = efi; } else { GRUB = biosBoot; })
-            // {
-              root = {
-                name = cfg.rootName;
-                size = cfg.rootSize;
-                content = {
-                  type = "btrfs";
-                  mountpoint = "/btrfs";
-                  mountOptions = [
-                    "defaults"
-                    "subvolid=5"
-                  ];
-                  subvolumes = lib.mapAttrs (
-                    _: subvolume: if isExternal subvolume then { } else subvolume
-                  ) subvolumes;
-                };
-              };
-            }
-            // cfg.extraPartitions;
-        };
-      };
+  config = {
+    assertions = [
+      {
+        assertion = !multi || (cfg.boot == "bios" && cfg.extraPartitions == { });
+        message = "melinoe.disk: a multi-device array boots via bios grub and has no extra partitions";
+      }
+    ];
+
+    boot.loader.grub.devices = lib.mkIf multi devices;
+
+    fileSystems = lib.mkIf multi (
+      lib.genAttrs (
+        [ "/btrfs" ] ++ lib.mapAttrsToList (_: subvolume: subvolume.mountpoint) localSubvolumes
+      ) (_: { device = lib.mkForce "/dev/disk/by-label/${arrayLabel}"; })
+    );
+
+    disko.devices = {
+      disk = if multi then array else single;
     }
     // lib.optionalAttrs (cfg.externalMounts != { }) {
       nodev = lib.mapAttrs' (
@@ -156,4 +196,5 @@ in
         )
       ) cfg.externalMounts;
     };
+  };
 }
