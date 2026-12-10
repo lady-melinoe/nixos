@@ -6,11 +6,30 @@
     profiles.site-ucc
   ];
 
+  boot.loader.grub.devices = [
+    "/dev/disk/by-id/wwn-0x5000c50057b8606b"
+    "/dev/disk/by-id/wwn-0x50014ee2b9d887dd"
+    "/dev/disk/by-id/wwn-0x50014ee207be08f0"
+  ];
+
   melinoe = {
     disk = {
-      device = "/dev/disk/by-id/usb-SanDisk_Cruzer_Blade_04020127091523090309-0:0";
+      device = null;
       boot = "bios";
       externalMounts = {
+        "/" = {
+          name = "root";
+          label = "array";
+          subvolume = "@root";
+        };
+        "/home" = {
+          label = "array";
+          subvolume = "@home";
+        };
+        "/btrfs" = {
+          label = "array";
+          options = [ "subvolid=5" ];
+        };
         "/array" = {
           label = "array";
           subvolume = "@array";
