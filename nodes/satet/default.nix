@@ -26,6 +26,10 @@
           label = "array";
           subvolume = "@home";
         };
+        "/btrfs" = {
+          label = "array";
+          options = [ "subvolid=5" ];
+        };
         "/array" = {
           label = "array";
           subvolume = "@array";
