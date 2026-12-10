@@ -252,34 +252,37 @@ in
   ++ lib.concatLists (
     lib.mapAttrsToList (
       name: node:
-      map (network: {
-        assertion = cfg.externalNetworks ? ${network};
-        message = "melinoe.cluster.nodes.${name}.endpoint.${network}: no such external network.";
-      }) (
-        lib.filter (
-          key:
-          !lib.elem key [
-            "default"
-            "_module"
-          ]
-        ) (lib.attrNames node.endpoint)
-      )
+      map
+        (network: {
+          assertion = cfg.externalNetworks ? ${network};
+          message = "melinoe.cluster.nodes.${name}.endpoint.${network}: no such external network.";
+        })
+        (
+          lib.filter (
+            key:
+            !lib.elem key [
+              "default"
+              "_module"
+            ]
+          ) (lib.attrNames node.endpoint)
+        )
     ) cfg.nodes
   )
   ++ lib.concatLists (
     lib.mapAttrsToList (
       name: network:
-      map (
-        endpoint:
-        {
+      map
+        (endpoint: {
           assertion = melinoeLib.ip.inSubnet network.subnet endpoint;
           message = "melinoe.cluster.nodes: an endpoint on ${name} (${endpoint}) is outside its subnet ${network.subnet}.";
-        }
-      ) (
-        lib.filter (endpoint: !melinoeLib.ip.isLinkLocal6 endpoint) (
-          lib.concatMap (node: lib.optional (node.endpoint ? ${name}) node.endpoint.${name}) (lib.attrValues cfg.nodes)
+        })
+        (
+          lib.filter (endpoint: !melinoeLib.ip.isLinkLocal6 endpoint) (
+            lib.concatMap (node: lib.optional (node.endpoint ? ${name}) node.endpoint.${name}) (
+              lib.attrValues cfg.nodes
+            )
+          )
         )
-      )
     ) cfg.externalNetworks
   );
 }

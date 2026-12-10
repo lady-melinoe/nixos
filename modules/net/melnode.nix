@@ -113,7 +113,6 @@ let
     link = links;
   };
 
-
   service = {
     before = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
@@ -256,7 +255,9 @@ in
           }
           {
             assertion =
-              endpoint == null || !isIpLiteral endpoint || lib.hasInfix "%" endpoint == melinoeLib.ip.isLinkLocal6 endpoint;
+              endpoint == null
+              || !isIpLiteral endpoint
+              || lib.hasInfix "%" endpoint == melinoeLib.ip.isLinkLocal6 endpoint;
             message = "melinoe.melnode.peers: the endpoint for ${name} (${toString endpoint}): a link-local IPv6 address needs its interface as a zone (fe80::2%eth1), and no other address takes one.";
           }
         ]

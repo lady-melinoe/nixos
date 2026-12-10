@@ -6,11 +6,26 @@
     profiles.site-ucc
   ];
 
+  boot.loader.grub.devices = [
+    "/dev/disk/by-id/wwn-0x5000cca216ea6b9c"
+    "/dev/disk/by-id/wwn-0x5000c5002eafa369"
+    "/dev/disk/by-id/wwn-0x5000cca216ea3db0"
+  ];
+
   melinoe = {
     disk = {
-      device = "/dev/disk/by-id/usb-SanDisk_Cruzer_Slice_4C532000020126101435-0:0";
+      device = null;
       boot = "bios";
       externalMounts = {
+        "/" = {
+          name = "root";
+          label = "array";
+          subvolume = "@root";
+        };
+        "/home" = {
+          label = "array";
+          subvolume = "@home";
+        };
         "/array" = {
           label = "array";
           subvolume = "@array";

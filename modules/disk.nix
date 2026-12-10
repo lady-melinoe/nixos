@@ -49,7 +49,7 @@ let
 in
 {
   options.melinoe.disk = {
-    device = mkOption { type = types.str; };
+    device = mkOption { type = types.nullOr types.str; };
     boot = mkOption {
       type = types.enum [
         "efi"
@@ -113,46 +113,47 @@ in
     };
   };
 
-  config.disko.devices = {
-    disk.main = {
-      type = "disk";
-      inherit (cfg) device;
-      content = {
-        type = "gpt";
-        partitions =
-          (if cfg.boot == "efi" then { EFI = efi; } else { GRUB = biosBoot; })
-          // {
-            root = {
-              name = cfg.rootName;
-              size = cfg.rootSize;
-              content = {
-                type = "btrfs";
-                mountpoint = "/btrfs";
-                mountOptions = [
-                  "defaults"
-                  "subvolid=5"
-                ];
-                subvolumes = lib.mapAttrs (
-                  _: subvolume: if isExternal subvolume then { } else subvolume
-                ) subvolumes;
+  config.disko.devices =
+    lib.optionalAttrs (cfg.device != null) {
+      disk.main = {
+        type = "disk";
+        inherit (cfg) device;
+        content = {
+          type = "gpt";
+          partitions =
+            (if cfg.boot == "efi" then { EFI = efi; } else { GRUB = biosBoot; })
+            // {
+              root = {
+                name = cfg.rootName;
+                size = cfg.rootSize;
+                content = {
+                  type = "btrfs";
+                  mountpoint = "/btrfs";
+                  mountOptions = [
+                    "defaults"
+                    "subvolid=5"
+                  ];
+                  subvolumes = lib.mapAttrs (
+                    _: subvolume: if isExternal subvolume then { } else subvolume
+                  ) subvolumes;
+                };
               };
-            };
-          }
-          // cfg.extraPartitions;
+            }
+            // cfg.extraPartitions;
+        };
       };
+    }
+    // lib.optionalAttrs (cfg.externalMounts != { }) {
+      nodev = lib.mapAttrs' (
+        mountpoint: mount:
+        lib.nameValuePair mount.name (
+          {
+            device = "/dev/disk/by-label/${mount.label}";
+            fsType = "btrfs";
+            inherit mountpoint;
+          }
+          // lib.optionalAttrs (mount.mountOptions != [ ]) { inherit (mount) mountOptions; }
+        )
+      ) cfg.externalMounts;
     };
-  }
-  // lib.optionalAttrs (cfg.externalMounts != { }) {
-    nodev = lib.mapAttrs' (
-      mountpoint: mount:
-      lib.nameValuePair mount.name (
-        {
-          device = "/dev/disk/by-label/${mount.label}";
-          fsType = "btrfs";
-          inherit mountpoint;
-        }
-        // lib.optionalAttrs (mount.mountOptions != [ ]) { inherit (mount) mountOptions; }
-      )
-    ) cfg.externalMounts;
-  };
 }

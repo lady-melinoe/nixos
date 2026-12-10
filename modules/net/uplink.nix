@@ -64,13 +64,18 @@ let
               Gateway = uplink.gateway;
               MTUBytes = 1500;
             }
-            ++ map (prefix: {
-              Destination = prefix;
-              Gateway = uplink.gateway;
-            }) (lib.optionals (primary && uplink.network != null) (
-              lib.optionals jumbo externalNetworks.${uplink.network}.routes
-              ++ externalNetworks.${uplink.network}.localRoutes
-            ));
+            ++
+              map
+                (prefix: {
+                  Destination = prefix;
+                  Gateway = uplink.gateway;
+                })
+                (
+                  lib.optionals (primary && uplink.network != null) (
+                    lib.optionals jumbo externalNetworks.${uplink.network}.routes
+                    ++ externalNetworks.${uplink.network}.localRoutes
+                  )
+                );
           dhcpV4Config = lib.mkIf uplink.dhcp {
             UseDNS = false;
             UseDomains = false;
@@ -200,7 +205,9 @@ in
                   if config.address == null || lib.hasInfix "/" config.address || config.network == null then
                     config.address
                   else
-                    "${config.address}/${toString (melinoeLib.ip.prefixLength externalNetworks.${config.network}.subnet)}";
+                    "${config.address}/${
+                      toString (melinoeLib.ip.prefixLength externalNetworks.${config.network}.subnet)
+                    }";
                 description = "address with its prefix length.";
               };
               gateway = mkOption {
@@ -249,9 +256,15 @@ in
       networkInterfaces = mkOption {
         type = types.attrsOf types.str;
         readOnly = true;
-        default = lib.foldr (
-          pair: acc: if pair.network == null then acc else acc // { ${pair.network} = pair.name; }
-        ) { } (lib.zipListsWith (uplink: name: { inherit (uplink) network; inherit name; }) cfg uplinkNames);
+        default =
+          lib.foldr (pair: acc: if pair.network == null then acc else acc // { ${pair.network} = pair.name; })
+            { }
+            (
+              lib.zipListsWith (uplink: name: {
+                inherit (uplink) network;
+                inherit name;
+              }) cfg uplinkNames
+            );
         description = "Interface each external network is on: that of the first uplink on it.";
       };
       externalNetworks = mkOption {
