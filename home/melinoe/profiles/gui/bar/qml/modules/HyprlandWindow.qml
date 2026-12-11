@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell.Io
 import Quickshell.Hyprland
 
 Item {
@@ -73,5 +74,16 @@ Item {
         color: "#F8F5FF"
         text: root.windowLabel()
         elide: Text.ElideRight
+    }
+
+    MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: launcher.running = true
+    }
+
+    Process {
+        id: launcher
+        command: ["sh", "-c", "killall rofi || rofi -show drun"]
     }
 }
