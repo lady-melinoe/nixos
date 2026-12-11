@@ -84,11 +84,11 @@ static struct key keys_full[] = {
   {"Del", "Del", 1.0, Code, KEY_DELETE, .scheme = 1},
   {"", "", 0.0, EndRow},
 
-  {"⌨", "⌨", 1.5, NextLayer, .scheme = 2},
+  {"⌨", "⌨", 0.75, NextLayer, .scheme = 2},
   {"Ctrl", "Ctrl", 1.5, Mod, Ctrl, .scheme = 1},
   {"Sup", "Sup", 1.0, Mod, Super, .scheme = 1},
   {"Alt", "Alt", 1.0, Mod, Alt, .scheme = 1},
-  {"", "", 6.0, Code, KEY_SPACE},
+  {"", "", 6.75, Code, KEY_SPACE},
   {"🦇", "🦇", 1.0, Layout, 0, &layouts[Emoji], .scheme = 2},
   {"←", "←", 1.0, Code, KEY_LEFT, .scheme = 1},
   {"↓", "↓", 1.0, Code, KEY_DOWN, .scheme = 1},
