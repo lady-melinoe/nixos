@@ -134,6 +134,11 @@ in
           position = "0, -100";
           onclick = lib.getExe fprintBind;
         })
+        (label {
+          text = "⌨ Keyboard";
+          position = "0, -150";
+          onclick = "${lib.getExe' pkgs.psmisc "killall"} -s 34 wvkbd-melinoe";
+        })
       ];
       auth.pam = {
         enabled = true;
