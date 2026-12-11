@@ -17,8 +17,14 @@ let
   });
 
   wvkbd = pkgs.wvkbd.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      cp ${./wvkbd/layout.melinoe.h} layout.melinoe.h
+      cp ${./wvkbd/config.melinoe.h} config.melinoe.h
+      cp keymap.deskintl.h keymap.melinoe.h
+    '';
     postInstall = (old.postInstall or "") + ''
       make $installFlags LAYOUT=deskintl install
+      make $installFlags LAYOUT=melinoe install
     '';
   });
 in
