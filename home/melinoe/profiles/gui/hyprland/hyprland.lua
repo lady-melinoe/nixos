@@ -17,6 +17,7 @@ hl.monitor({
     max_avg_luminance     = 375,
 })
 hl.monitor({ output = "", mode = "1920x1080@60", position = "auto", scale = 1 })
+pcall(require, "hyprmon")
 
 require("hyprland-de-setup")
 require("hyprland-binds")

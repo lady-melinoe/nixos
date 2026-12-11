@@ -34,8 +34,7 @@ hl.layer_rule({ match = { namespace = "kitty-panel" },  no_anim    = true  })
 
 hl.on("window.title", function(w)
     if w.title == "Extension: (Bitwarden Password Manager) - Bitwarden — LibreWolf" then
-        local winSelector = { address = w.address }
-        hl.dispatch(hl.dsp.window.float({ action = "set" }, winSelector))
-        hl.dispatch(hl.dsp.window.center(winSelector))
+        hl.dispatch(hl.dsp.window.float({ action = "set", window = w }))
+        hl.dispatch(hl.dsp.window.center({ window = w }))
     end
 end)

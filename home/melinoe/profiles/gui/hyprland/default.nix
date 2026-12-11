@@ -39,6 +39,7 @@ in
     activate-linux
     iio-hyprland
     wvkbd
+    hyprmon
 
     qt6Packages.qt6ct
     dracula-theme

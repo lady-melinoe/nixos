@@ -84,10 +84,11 @@ hl.bind(mainMod .. " + mouse:273",         hl.dsp.window.resize(), { mouse = tru
 
 for i = 1, 10 do
     local key = tostring(i % 10)
-    hl.bind(mainMod .. " + " .. key, hl.dsp.focus({ workspace = i }))
+    hl.bind(mainMod .. " + " .. key, hl.dsp.focus({ workspace = i, on_current_monitor = true }))
     hl.bind(mainMod .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = i, follow = false }))
     hl.bind(mainMod .. " + ALT + " .. key, function()
-        hl.dispatch(hl.dsp.focus({ workspace = i }))
+        hl.dispatch(hl.dsp.focus({ monitor = "+1" }))
+        hl.dispatch(hl.dsp.focus({ workspace = i, on_current_monitor = true }))
         hl.dispatch(hl.dsp.focus({ monitor = "-1" }))
     end)
 end
