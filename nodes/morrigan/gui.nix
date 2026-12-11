@@ -71,7 +71,7 @@
     pulse.enable = true;
   };
   services.upower.enable = true; # hyprlock battery label
-  hardware.sensor.iio.enable = true; # iio-hyprland
+  hardware.sensor.iio.enable = true; # hyprmoncfgd auto-rotation
 
   hardware.bluetooth.enable = true; # bar's Bluetooth module (Quickshell.Bluetooth, bluetoothctl)
 

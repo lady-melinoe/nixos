@@ -5,16 +5,15 @@
   ...
 }:
 let
-  # nixpkgs still pins the pre-Lua rev (1dec300); this is the first master that
-  # speaks `hyprctl eval` / hl.* for Hyprland's Lua config. Drop once nixpkgs catches up.
-  iio-hyprland = pkgs.iio-hyprland.overrideAttrs (_: {
-    version = "0-unstable-2026-09-07";
+  hyprmoncfg = pkgs.hyprmoncfg.overrideAttrs (finalAttrs: _: {
+    version = "1.30.5";
     src = pkgs.fetchFromGitHub {
-      owner = "JeanSchoeller";
-      repo = "iio-hyprland";
-      rev = "8f562190a057c0b2b18dc703041da1a4a447a2a6";
-      hash = "sha256-RrknSGqeQH5vGnOnhoj13/tQ1AD07oz+xGMcvAnPkvc=";
+      owner = "crmne";
+      repo = "hyprmoncfg";
+      tag = "v${finalAttrs.version}";
+      hash = "sha256-FgPG9IWedtPDcPnUX5TsYVPuE8O54tuPPqQ+V/aDGrg=";
     };
+    vendorHash = "sha256-5Iihn5N/W0FYJi2R+7HSWkn7ua2o2iFi06+e8HKti+A=";
   });
 in
 {
@@ -37,9 +36,8 @@ in
     playerctl
     brightnessctl
     activate-linux
-    iio-hyprland
     wvkbd
-    hyprmon
+    hyprmoncfg
 
     qt6Packages.qt6ct
     dracula-theme
@@ -64,6 +62,20 @@ in
       (path: {
         source = ./. + "/${baseNameOf path}";
       });
+
+  systemd.user.services.hyprmoncfgd = {
+    Unit = {
+      Description = "Hyprland monitor profile daemon (hyprmoncfgd)";
+      After = [ "graphical-session.target" ];
+      PartOf = [ "graphical-session.target" ];
+    };
+    Service = {
+      ExecStart = lib.getExe' hyprmoncfg "hyprmoncfgd";
+      Restart = "on-failure";
+      RestartSec = 2;
+    };
+    Install.WantedBy = [ "graphical-session.target" ];
+  };
 
   services = {
     hyprpolkitagent.enable = true;

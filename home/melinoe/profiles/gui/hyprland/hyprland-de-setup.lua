@@ -23,7 +23,6 @@ hl.on("hyprland.start", function()
     )
     hl.exec_cmd("wvkbd-mobintl -L 256 -H 512 --hidden")
     hl.exec_cmd("activate-linux")
-    hl.exec_cmd("iio-hyprland")
 end)
 
 hl.layer_rule({ match = { namespace = "waybar" },       order      = 2     })

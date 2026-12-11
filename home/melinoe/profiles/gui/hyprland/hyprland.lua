@@ -17,7 +17,6 @@ hl.monitor({
     max_avg_luminance     = 375,
 })
 hl.monitor({ output = "", mode = "1920x1080@60", position = "auto", scale = 1 })
-pcall(require, "hyprmon")
 
 require("hyprland-de-setup")
 require("hyprland-binds")
@@ -118,3 +117,5 @@ hl.animation = {
     bezier  = "myBezier, 0.05, 0.9, 0.1, 1.05",
     speed = "5"
 }
+
+do local path = (os.getenv("XDG_CONFIG_HOME") or os.getenv("HOME") .. "/.config") .. "/hypr/hyprmoncfg-monitors.lua"; local file = io.open(path, "r"); if file then file:close(); dofile(path) end end
