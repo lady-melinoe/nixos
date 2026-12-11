@@ -1,5 +1,5 @@
 import QtQuick
-import Quickshell.Io
+import Quickshell
 import Quickshell.Hyprland
 
 Item {
@@ -79,11 +79,6 @@ Item {
     MouseArea {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
-        onClicked: launcher.running = true
-    }
-
-    Process {
-        id: launcher
-        command: ["sh", "-c", "killall rofi || rofi -show drun"]
+        onClicked: Quickshell.execDetached(["sh", "-c", "killall rofi || rofi -show drun"])
     }
 }
