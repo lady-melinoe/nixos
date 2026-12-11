@@ -16,7 +16,7 @@ Pill {
     readonly property real micVolume: source && source.audio ? source.audio.volume : 0
     readonly property bool micMuted: source && source.audio ? source.audio.muted : false
 
-    color: muted ? Bar.Colors.darkText : Bar.Colors.lavender
+    color: Bar.Colors.lavender
     clickable: true
     implicitWidth: label.implicitWidth + hPad * 2
     onClicked: launchProc.running = true
