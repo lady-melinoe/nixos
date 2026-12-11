@@ -25,7 +25,7 @@ Pill {
 
     PillText {
         id: label
-        text: (root.muted ? "\uf6a9" : Math.round(Math.round(root.volume / root.step) * root.step * 100) + "% " + root.icon)
+        text: (root.muted ? "\ueee8" : Math.round(Math.round(root.volume / root.step) * root.step * 100) + "% " + root.icon)
             + (root.source
                 ? "  " + (root.micMuted ? "\uf131" : "\uf130 " + Math.round(root.micVolume * 100) + "%")
                 : "")
