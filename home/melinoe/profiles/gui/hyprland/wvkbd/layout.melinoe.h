@@ -67,7 +67,8 @@ static struct key keys_full[] = {
   {"⏎", "⏎", 2.25, Code, KEY_ENTER, .scheme = 2},
   {"", "", 0.0, EndRow},
 
-  {"⇧", "⇫", 2.0, Mod, Shift, .scheme = 1},
+  {"⇪", "⇪", 0.75, Mod, CapsLock, .scheme = 1},
+  {"⇧", "⇫", 1.25, Mod, Shift, .scheme = 1},
   {"z", "Z", 1.0, Code, KEY_Z},
   {"x", "X", 1.0, Code, KEY_X},
   {"c", "C", 1.0, Code, KEY_C},
