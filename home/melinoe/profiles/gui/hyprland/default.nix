@@ -15,6 +15,12 @@ let
     };
     vendorHash = "sha256-5Iihn5N/W0FYJi2R+7HSWkn7ua2o2iFi06+e8HKti+A=";
   });
+
+  wvkbd = pkgs.wvkbd.overrideAttrs (old: {
+    postInstall = (old.postInstall or "") + ''
+      make $installFlags LAYOUT=deskintl install
+    '';
+  });
 in
 {
   imports = [ ./lock.nix ];
