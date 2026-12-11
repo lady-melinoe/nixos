@@ -14,6 +14,7 @@
     iptables
     jq
     libqalculate
+    mc
     nfs-utils
     nftables
     python3
@@ -24,4 +25,6 @@
     sshfs
     tcpdump
   ];
+
+  programs.bash.shellAliases.mc = "mc -x";
 }
