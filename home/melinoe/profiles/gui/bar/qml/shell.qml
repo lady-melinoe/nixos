@@ -2,12 +2,14 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Wayland
 import "modules" as Modules
 import "." as Bar
 
 ShellRoot {
     PanelWindow {
         id: panel
+        WlrLayershell.namespace: "bar"
         screen: Quickshell.screens.find(s => s.name === "eDP-1") ?? Quickshell.screens[0]
 
         anchors {

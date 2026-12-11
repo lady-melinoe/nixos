@@ -18,9 +18,9 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("activate-linux")
 end)
 
-hl.layer_rule({ match = { namespace = "waybar" },       order      = 2     })
-hl.layer_rule({ match = { namespace = "waybar" },       no_anim    = true  })
-hl.layer_rule({ match = { namespace = "waybar" },       above_lock = true  })
+hl.layer_rule({ match = { namespace = "bar" },          order      = 2     })
+hl.layer_rule({ match = { namespace = "bar" },          no_anim    = true  })
+hl.layer_rule({ match = { namespace = "bar" },          above_lock = true  })
 
 hl.on("window.title", function(w)
     if w.title == "Extension: (Bitwarden Password Manager) - Bitwarden — LibreWolf" then
