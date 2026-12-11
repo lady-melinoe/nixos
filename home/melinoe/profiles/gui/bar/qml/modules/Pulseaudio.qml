@@ -8,7 +8,10 @@ Pill {
 
     readonly property var sink: Pipewire.defaultAudioSink
     readonly property var source: Pipewire.defaultAudioSource
-    readonly property real volume: sink && sink.audio ? sink.audio.volume : 0
+    readonly property real sinkVolume: sink && sink.audio ? sink.audio.volume : 0
+    property real scrollTarget: -1
+    readonly property real volume: scrollTarget >= 0 ? scrollTarget : sinkVolume
+    readonly property real step: 0.005
     readonly property bool muted: sink && sink.audio ? sink.audio.muted : false
     readonly property real micVolume: source && source.audio ? source.audio.volume : 0
     readonly property bool micMuted: source && source.audio ? source.audio.muted : false
@@ -22,7 +25,7 @@ Pill {
 
     PillText {
         id: label
-        text: (root.muted ? "\uf6a9" : Math.round(root.volume * 100) + "% " + root.icon)
+        text: (root.muted ? "\uf6a9" : Math.round(Math.round(root.volume / root.step) * root.step * 100) + "% " + root.icon)
             + (root.source
                 ? "  " + (root.micMuted ? "\uf131" : "\uf130 " + Math.round(root.micVolume * 100) + "%")
                 : "")
@@ -38,12 +41,20 @@ Pill {
         anchors.fill: parent
         acceptedButtons: Qt.NoButton
         onWheel: (event) => {
-            if (!root.sink || !root.sink.audio) return
-            const step = 0.005 // 0.5%
-            root.sink.audio.volume = Math.max(0, Math.min(1,
-                root.sink.audio.volume + (event.angleDelta.y > 0 ? step : -step)))
+            if (!root.sink || !root.sink.audio || event.angleDelta.y === 0) return
+            const steps = Math.round(root.volume / root.step) + (event.angleDelta.y > 0 ? 1 : -1)
+            const next = Math.max(0, Math.min(1, steps * root.step))
+            root.scrollTarget = next
+            root.sink.audio.volume = next
+            scrollSettle.restart()
         }
     }
 
-    Process { id: launchProc; command: ["kitty", "pulsemixer"] }
+    Timer {
+        id: scrollSettle
+        interval: 500
+        onTriggered: root.scrollTarget = -1
+    }
+
+    Process { id: launchProc; command: ["ghostty", "--command=pulsemixer"] }
 }

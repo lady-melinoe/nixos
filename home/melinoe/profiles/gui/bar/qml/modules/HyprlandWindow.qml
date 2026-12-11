@@ -1,12 +1,13 @@
 import QtQuick
-import Quickshell
-import Quickshell.Io
 import Quickshell.Hyprland
 
 Item {
     id: root
 
-    implicitWidth: label.implicitWidth + 27
+    readonly property real hMargin: 27
+    property real maxWidth: Infinity
+
+    implicitWidth: Math.max(0, Math.min(label.implicitWidth + hMargin, maxWidth))
     implicitHeight: 24
 
     property var win: null
@@ -14,7 +15,6 @@ Item {
     readonly property var icons: ({
         "librewolf": "",
         "krita": "",
-        "kitty": "",
         "com.mitchellh.ghostty": "",
         "emacs": "",
         "vesktop": "",
@@ -69,23 +69,9 @@ Item {
 
     PillText {
         id: label
+        width: Math.max(0, Math.min(implicitWidth, root.width - root.hMargin))
         color: "#F8F5FF"
         text: root.windowLabel()
         elide: Text.ElideRight
-    }
-
-    MouseArea {
-        anchors.fill: parent
-        onClicked: termToggle.running = true
-    }
-
-    Process {
-        id: termToggle
-        command: [
-            "kitten", "@",
-            "--to=unix:" + Quickshell.env("HOME") + "/.cache/term-panel",
-            "resize-os-window",
-            "--action=toggle-visibility"
-        ]
     }
 }

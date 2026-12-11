@@ -5,7 +5,11 @@ import "../" as Bar
 Pill {
     id: root
     color: root.tempC >= 80 ? Bar.Colors.fuchsia : Bar.Colors.lavender
+    clickable: true
     implicitWidth: label.implicitWidth + hPad * 2
+    onClicked: btopProc.running = true
+
+    Process { id: btopProc; command: ["ghostty", "--command=btop"] }
 
     property real tempC: 0
 

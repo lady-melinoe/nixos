@@ -11,12 +11,51 @@ Pill {
     // Pure 0-100 system state
     property int brightnessPct: 0
     
-    readonly property var icons: ["", "", "", "", "", "", "", "", ""]
+    readonly property var icons: ["\ue38d", "\ue3c9", "\ue3cb", "\ue3cd", "\ue3ce", "\ue3cf", "\ue3d1", "\ue3d3", "\ue39b"]
     readonly property string icon: icons[Math.min(icons.length - 1, Math.max(0, Math.floor(brightnessPct / 100 * icons.length)))]
+
+    property bool rotationLocked: false
+    readonly property string rotationLockIcon: String.fromCodePoint(0xF0478)
 
     PillText {
         id: label
-        text: root.brightnessPct + "% " + root.icon 
+        text: root.brightnessPct + "% " + root.icon + (root.rotationLocked ? " " + root.rotationLockIcon : "")
+    }
+
+    Socket {
+        id: rotationSocket
+        path: Quickshell.env("XDG_RUNTIME_DIR") + "/hyprmoncfgd.sock"
+        connected: true
+        onConnectedChanged: {
+            if (connected) {
+                write(JSON.stringify({ type: "request", protocol_version: 1, id: "bar", method: "subscribe" }) + "\n")
+                flush()
+            } else {
+                root.rotationLocked = false
+                rotationReconnect.restart()
+            }
+        }
+        onError: rotationReconnect.restart()
+        parser: SplitParser {
+            onRead: (line) => {
+                let msg
+                try { msg = JSON.parse(line) } catch (e) { return }
+                const status = msg.type === "event" && msg.event === "status" ? msg.data
+                    : msg.type === "response" ? msg.result
+                    : null
+                if (status)
+                    root.rotationLocked = !!(status.rotation && status.rotation.locked)
+            }
+        }
+    }
+
+    Timer {
+        id: rotationReconnect
+        interval: 5000
+        onTriggered: {
+            rotationSocket.connected = false
+            rotationSocket.connected = true
+        }
     }
 
     // 1. Initial fetch on startup

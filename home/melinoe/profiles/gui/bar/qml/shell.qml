@@ -20,6 +20,7 @@ ShellRoot {
         color: Bar.Colors.bg
 
         RowLayout {
+            id: leftModules
             anchors.left: parent.left
             anchors.leftMargin: 3
             anchors.verticalCenter: parent.verticalCenter
@@ -34,9 +35,14 @@ ShellRoot {
 
         Modules.HyprlandWindow {
             anchors.centerIn: parent
+            maxWidth: panel.width - 2 * (Math.max(
+                leftModules.x + leftModules.width,
+                panel.width - rightModules.x
+            ) + 4)
         }
 
         RowLayout {
+            id: rightModules
             anchors.right: parent.right
             anchors.rightMargin: 3
             anchors.verticalCenter: parent.verticalCenter

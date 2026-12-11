@@ -90,6 +90,8 @@ Pill {
                 MenuItem { text: "Reboot"; action: "systemctl reboot" }
                 Rectangle { width: parent.width; height: 1; color: Bar.Colors.lavender }
                 MenuItem { text: "Log Out"; action: "hyprctl dispatch 'hl.dsp.exit()'" }
+                Rectangle { width: parent.width; height: 1; color: Bar.Colors.lavender }
+                MenuItem { text: "Lock"; action: "loginctl lock-session" }
             }
         }
     }
