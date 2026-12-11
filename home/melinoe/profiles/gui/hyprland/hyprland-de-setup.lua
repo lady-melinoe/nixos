@@ -14,7 +14,7 @@ hl.env("GTK_THEME",                       "Dracula-dark")
 
 -- the bar, hyprpaper, hypridle, mako and hyprpolkitagent are systemd user services, not started here
 hl.on("hyprland.start", function()
-    hl.exec_cmd("wvkbd-mobintl -L 256 -H 512 --hidden")
+    hl.exec_cmd("wvkbd-melinoe -L 256 -H 512 --hidden")
     hl.exec_cmd("activate-linux")
 end)
 

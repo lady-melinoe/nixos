@@ -18,6 +18,6 @@ Pill {
 
     Process {
         id: proc
-        command: ["sh", "-c", "killall -s 34 wvkbd-mobintl"]
+        command: ["sh", "-c", "killall -s 34 wvkbd-melinoe"]
     }
 }

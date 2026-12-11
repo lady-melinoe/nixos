@@ -35,7 +35,7 @@ hl.bind(mainMod .. " + SHIFT + M", hl.dsp.exit(), { locked = true, release = tru
 hl.bind(mainMod .. " + ALT + S", hl.dsp.exec_cmd([[printf "\u00A7" | wl-copy -]]))
 hl.bind(mainMod .. " + a",       hl.dsp.exec_cmd("killall activate-linux || activate-linux"))
 hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd("hyprmoncfg rotation toggle"))
-hl.bind(mainMod .. " + K",       hl.dsp.exec_cmd("killall -s 34 wvkbd-mobintl"))
+hl.bind(mainMod .. " + K",       hl.dsp.exec_cmd("killall -s 34 wvkbd-melinoe"))
 
 hl.bind("Right", hl.dsp.exec_cmd("pgrep -x hyprlock && hyprlock-fprint-bind"), {
     locked = true,
