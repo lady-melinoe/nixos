@@ -22,7 +22,10 @@ in
   nixpkgs.overlays = [
     (_: prev: {
       hyprlock = prev.hyprlock.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ ./fingerprint/hyprlock-pr962-inactive-timeout.patch ];
+        patches = (old.patches or [ ]) ++ [
+          ./fingerprint/hyprlock-pr962-inactive-timeout.patch
+          ./fingerprint/hyprlock-pr962-fixes.patch
+        ];
       });
     })
   ];
