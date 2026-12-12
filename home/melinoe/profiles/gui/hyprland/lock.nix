@@ -114,7 +114,10 @@ in
         enabled = true;
         module = "hyprlock";
       };
-      auth.fingerprint.enabled = true;
+      auth.fingerprint = {
+        enabled = true;
+        inactive_timeout = 15;
+      };
     };
   };
 }

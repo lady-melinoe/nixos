@@ -1,0 +1,233 @@
+diff --git a/src/auth/Auth.cpp b/src/auth/Auth.cpp
+index f725965..0eba22d 100644
+--- a/src/auth/Auth.cpp
++++ b/src/auth/Auth.cpp
+@@ -57,6 +57,14 @@ std::optional<std::string> CAuth::getPrompt(eAuthImplementations implType) {
+     return std::nullopt;
+ }
+ 
++SP<IAuthImplementation> CAuth::getImpl(eAuthImplementations implType) {
++    for (const auto& i : m_vImpls) {
++        if (i->getImplType() == implType)
++            return i;
++    }
++    return nullptr;
++}
++
+ size_t CAuth::getFailedAttempts() {
+     return m_sCurrentFail.failedAttempts;
+ }
+diff --git a/src/auth/Auth.hpp b/src/auth/Auth.hpp
+index 16c2be0..40c902b 100644
+--- a/src/auth/Auth.hpp
++++ b/src/auth/Auth.hpp
+@@ -41,6 +41,8 @@ class CAuth {
+     std::optional<std::string> getPrompt(eAuthImplementations implType);
+     size_t                     getFailedAttempts();
+ 
++    SP<IAuthImplementation>    getImpl(eAuthImplementations implType);
++
+     void                       terminate();
+ 
+     void                       enqueueUnlock();
+diff --git a/src/auth/Fingerprint.cpp b/src/auth/Fingerprint.cpp
+index 9e26dad..270226d 100644
+--- a/src/auth/Fingerprint.cpp
++++ b/src/auth/Fingerprint.cpp
+@@ -67,6 +67,8 @@ CFingerprint::CFingerprint() {
+     m_sFingerprintReady                  = *FINGERPRINTREADY;
+     static const auto FINGERPRINTPRESENT = g_pConfigManager->getValue<Hyprlang::STRING>("auth:fingerprint:present_message");
+     m_sFingerprintPresent                = *FINGERPRINTPRESENT;
++    static const auto INACTIVETIMEOUT    = g_pConfigManager->getValue<Hyprlang::INT>("auth:fingerprint:inactive_timeout");
++    m_sInactiveTimeout                   = *INACTIVETIMEOUT;
+ }
+ 
+ CFingerprint::~CFingerprint() {
+@@ -125,10 +127,63 @@ bool CFingerprint::checkWaiting() {
+ }
+ 
+ void CFingerprint::terminate() {
++    if (m_pInactivityTimer) {
++        m_pInactivityTimer->cancel();
++        m_pInactivityTimer.reset();
++    }
++
+     if (!m_sDBUSState.abort)
+         releaseDevice();
+ }
+ 
++static void inactivityTimerCallback(ASP<CTimer> self, void* data) {
++    if (!g_pAuth)
++        return;
++    auto fpImpl = g_pAuth->getImpl(AUTH_IMPL_FINGERPRINT);
++    if (!fpImpl)
++        return;
++    ((CFingerprint*)fpImpl.get())->onInactivityTimeout();
++}
++
++void CFingerprint::setupInactivityTimer() {
++    if (m_sInactiveTimeout <= 0 || m_sDBUSState.abort || m_sDBUSState.done)
++        return;
++
++    if (m_pInactivityTimer) {
++        m_pInactivityTimer->cancel();
++        m_pInactivityTimer.reset();
++    }
++
++    m_pInactivityTimer = g_pHyprlock->addTimer(std::chrono::seconds(m_sInactiveTimeout), inactivityTimerCallback, nullptr);
++}
++
++void CFingerprint::onActivity() {
++    setupInactivityTimer();
++
++    if (!m_sDBUSState.verifying) {
++        Log::logger->log(Log::INFO, "fprint: activity detected, resuming verification");
++        startVerify();
++    }
++}
++
++void CFingerprint::onInactivityTimeout() {
++    if (m_sDBUSState.abort || m_sDBUSState.done || !m_sDBUSState.verifying)
++        return;
++
++    Log::logger->log(Log::INFO, "fprint: inactivity timeout, pausing verification");
++    stopVerify();
++    releaseDevice();
++
++    m_sDBUSState.device.reset();
++
++    // Clear the prompt text to provide user feedback
++    m_sPrompt = "";
++    g_pHyprlock->enqueueForceUpdateTimers();
++
++    m_pInactivityTimer->cancel();
++    m_pInactivityTimer.reset();
++}
++
+ bool CFingerprint::createDeviceProxy() {
+     auto              proxy = sdbus::createProxy(*g_dbus->m_connection, FPRINT, sdbus::ObjectPath{"/net/reactivated/Fprint/Manager"});
+ 
+@@ -268,8 +323,11 @@ void CFingerprint::startVerify(bool isRetry) {
+             if (isRetry) {
+                 m_sDBUSState.retries++;
+                 m_sPrompt = "Could not match fingerprint. Try again.";
+-            } else
++            } else {
+                 m_sPrompt = m_sFingerprintReady;
++
++                setupInactivityTimer();
++            }
+         }
+         g_pHyprlock->enqueueForceUpdateTimers();
+     });
+diff --git a/src/auth/Fingerprint.hpp b/src/auth/Fingerprint.hpp
+index e6fd94c..89cd857 100644
+--- a/src/auth/Fingerprint.hpp
++++ b/src/auth/Fingerprint.hpp
+@@ -22,6 +22,9 @@ class CFingerprint : public IAuthImplementation {
+     virtual std::optional<std::string> getLastPrompt();
+     virtual void                       terminate();
+ 
++    void                               onActivity();
++    void                               onInactivityTimeout();
++
+   private:
+     struct SDBUSState {
+         std::unique_ptr<sdbus::IProxy> device;
+@@ -35,10 +38,13 @@ class CFingerprint : public IAuthImplementation {
+ 
+     std::string m_sFingerprintReady;
+     std::string m_sFingerprintPresent;
++    int         m_sInactiveTimeout;
+ 
+     std::string m_sPrompt{""};
+     std::string m_sFailureReason{""};
+ 
++    ASP<CTimer> m_pInactivityTimer;
++
+     void        handleVerifyStatus(const std::string& result, const bool done);
+ 
+     bool        createDeviceProxy();
+@@ -46,4 +52,6 @@ class CFingerprint : public IAuthImplementation {
+     void        startVerify(bool isRetry = false);
+     bool        stopVerify();
+     bool        releaseDevice();
++
++    void        setupInactivityTimer();
+ };
+diff --git a/src/config/ConfigManager.cpp b/src/config/ConfigManager.cpp
+index a7872f5..95a4a1d 100644
+--- a/src/config/ConfigManager.cpp
++++ b/src/config/ConfigManager.cpp
+@@ -255,6 +255,7 @@ void CConfigManager::init() {
+     m_config.addConfigValue("auth:fingerprint:ready_message", Hyprlang::STRING{"(Scan fingerprint to unlock)"});
+     m_config.addConfigValue("auth:fingerprint:present_message", Hyprlang::STRING{"Scanning fingerprint"});
+     m_config.addConfigValue("auth:fingerprint:retry_delay", Hyprlang::INT{250});
++    m_config.addConfigValue("auth:fingerprint:inactive_timeout", Hyprlang::INT{0});
+ 
+     m_config.addConfigValue("animations:enabled", Hyprlang::INT{1});
+ 
+diff --git a/src/core/Seat.cpp b/src/core/Seat.cpp
+index e03bb3e..490d3a5 100644
+--- a/src/core/Seat.cpp
++++ b/src/core/Seat.cpp
+@@ -34,6 +34,8 @@ void CSeatManager::registerSeat(SP<CCWlSeat> seat) {
+             m_pPointer->setMotion([](CCWlPointer* r, uint32_t time, wl_fixed_t surface_x, wl_fixed_t surface_y) {
+                 g_pHyprlock->m_vMouseLocation = {wl_fixed_to_double(surface_x), wl_fixed_to_double(surface_y)};
+ 
++                g_pHyprlock->notifyActivityToFingerprint();
++
+                 if (!*HIDECURSOR)
+                     g_pHyprlock->onHover(g_pHyprlock->m_vMouseLocation);
+ 
+diff --git a/src/core/hyprlock.cpp b/src/core/hyprlock.cpp
+index 8f7c500..ec7a021 100644
+--- a/src/core/hyprlock.cpp
++++ b/src/core/hyprlock.cpp
+@@ -662,6 +662,8 @@ void CHyprlock::onKey(uint32_t key, bool down) {
+         xkb_compose_state_reset(g_pSeatManager->m_pXKBComposeState);
+ 
+     renderAllOutputs();
++
++    notifyActivityToFingerprint();
+ }
+ 
+ void CHyprlock::handleKeySym(xkb_keysym_t sym, bool composed) {
+@@ -714,6 +716,8 @@ void CHyprlock::onClick(uint32_t button, bool down, const Vector2D& pos) {
+     if (!m_focusedOutput->m_sessionLockSurface)
+         return;
+ 
++    notifyActivityToFingerprint();
++
+     const auto SCALEDPOS = pos * m_focusedOutput->m_sessionLockSurface->fractionalScale;
+     const auto widgets   = g_pRenderer->getOrCreateWidgetsFor(*m_focusedOutput->m_sessionLockSurface);
+     for (const auto& widget : widgets) {
+@@ -934,6 +938,15 @@ void CHyprlock::enqueueForceUpdateTimers() {
+         nullptr, false);
+ }
+ 
++void CHyprlock::notifyActivityToFingerprint() {
++    if (!g_pAuth)
++        return;
++    auto fpImpl = g_pAuth->getImpl(AUTH_IMPL_FINGERPRINT);
++    if (!fpImpl)
++        return;
++    ((CFingerprint*)fpImpl.get())->onActivity();
++}
++
+ SP<CCZwlrScreencopyManagerV1> CHyprlock::getScreencopy() {
+     return m_sWaylandState.screencopy;
+ }
+diff --git a/src/core/hyprlock.hpp b/src/core/hyprlock.hpp
+index 8a8687c..e7be142 100644
+--- a/src/core/hyprlock.hpp
++++ b/src/core/hyprlock.hpp
+@@ -61,6 +61,8 @@ class CHyprlock {
+     bool                       passwordCheckWaiting();
+     std::optional<std::string> passwordLastFailReason();
+ 
++    void                       notifyActivityToFingerprint();
++
+     void                       renderOutput(const std::string& stringPort);
+     void                       renderAllOutputs();
+ 
