@@ -1,17 +1,17 @@
 diff --git a/libfprint/drivers/goodixtls/goodix55x4.c b/libfprint/drivers/goodixtls/goodix55x4.c
-index 6219c4b..3a1232c 100644
+index 8420b4e..2463a67 100644
 --- a/libfprint/drivers/goodixtls/goodix55x4.c
 +++ b/libfprint/drivers/goodixtls/goodix55x4.c
-@@ -461,6 +461,9 @@ static void fdt_poll_cb(FpDevice *dev, guint8 *data, guint16 len,
+@@ -457,6 +457,9 @@ static void fdt_poll_cb(FpDevice *dev, guint8 *data, guint16 len,
  
    guint32 dev_pm = fdt_deviation_permille(self->fdt_baseline, level);
    gboolean deviated = dev_pm > threshold;
-+  g_debug("fdt %s: level %u baseline %u deviation %u/1000 threshold %u settle %u",
++  g_debug("fdt %s: level %u baseline %u deviation %u/1000 threshold %u",
 +          wait_for_deviation ? "down" : "up", level, self->fdt_baseline,
-+          dev_pm, threshold, self->fdt_settle_polls);
-   if (wait_for_deviation && deviated) {
-     gboolean settled =
-         self->fdt_settle_polls > 0 &&
++          dev_pm, threshold);
+   if (wait_for_deviation ? deviated : !deviated) {
+     fpi_ssm_next_state(ssm);
+     return;
 diff --git a/libfprint/sigfm/sigfm.cpp b/libfprint/sigfm/sigfm.cpp
 index 7b7ae1a..b777635 100644
 --- a/libfprint/sigfm/sigfm.cpp
