@@ -116,7 +116,7 @@ in
       };
       auth.fingerprint = {
         enabled = true;
-        inactive_timeout = 15;
+        inactive_timeout = 90;
       };
     };
   };
