@@ -26,6 +26,5 @@
     tcpdump
   ];
 
-  programs.bash.shellAliases.mc = "mc -x";
   environment.variables.MC_SKIN = "${../../assets/mc/dracula256.ini}";
 }
