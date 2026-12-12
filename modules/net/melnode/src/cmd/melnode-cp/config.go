@@ -131,8 +131,10 @@ func (c *Config) validate() error {
 		if c.PeerTableBase == 0 {
 			return fmt.Errorf("nftTable needs peerTableBase")
 		}
-		if len(strings.Fields(c.NftTable)) != 2 {
+		if f := strings.Fields(c.NftTable); len(f) != 2 {
 			return fmt.Errorf("nftTable %q must be \"<family> <name>\"", c.NftTable)
+		} else if _, ok := nftFamilies[f[0]]; !ok {
+			return fmt.Errorf("nftTable %q: unknown family %q", c.NftTable, f[0])
 		}
 	}
 	seenLinks := map[int]bool{}

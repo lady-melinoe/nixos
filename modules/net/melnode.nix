@@ -23,7 +23,7 @@ let
     version = "0.1.0";
     src = ./melnode/src;
     subPackages = [ "cmd/melnode-cp" ];
-    vendorHash = "sha256-ZHRfud5yvRGBDgD2sW2r1ZkBf50Sb9rOzsr1jgki+QQ=";
+    vendorHash = "sha256-+MDsXn7qvZmN9lIgFkFmO7XR0AHJhvPNVDLodsKRI9Y=";
     env.CGO_ENABLED = "0";
     meta.mainProgram = "melnode-cp";
   };
@@ -296,7 +296,6 @@ in
             "nftables.service"
           ];
           stopIfChanged = false;
-          path = [ pkgs.nftables ];
           serviceConfig = {
             ExecStart = "${package}/bin/melnode-cp -config ${controlPlaneConfig}";
             RuntimeDirectory = "melnode";

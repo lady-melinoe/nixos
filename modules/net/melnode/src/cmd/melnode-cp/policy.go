@@ -1,16 +1,10 @@
 package main
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
-	"os/exec"
 	"sort"
-	"strings"
-	"time"
 
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
@@ -18,28 +12,22 @@ import (
 	"melnode/dpproto"
 )
 
-const (
-	maxPeerID  = 255
-	nftTimeout = 10 * time.Second
-)
+const maxPeerID = 255
 
 type peerPolicy struct {
 	tableBase uint32
-	nftTable  string
-	markSet   string
-	idMap     string
+	sets      *nftSets
 }
 
 func newPeerPolicy(cfg *Config) *peerPolicy {
 	if cfg.PeerTableBase == 0 {
 		return nil
 	}
-	return &peerPolicy{
-		tableBase: uint32(cfg.PeerTableBase),
-		nftTable:  cfg.NftTable,
-		markSet:   cfg.NftPeerMarkSet,
-		idMap:     cfg.NftPeerIDMap,
+	p := &peerPolicy{tableBase: uint32(cfg.PeerTableBase)}
+	if cfg.NftTable != "" {
+		p.sets = newNftSets(cfg.NftTable, cfg.NftPeerMarkSet, cfg.NftPeerIDMap)
 	}
+	return p
 }
 
 func (p *peerPolicy) table(id uint32) uint32 { return p.tableBase + id }
@@ -47,8 +35,6 @@ func (p *peerPolicy) table(id uint32) uint32 { return p.tableBase + id }
 func (p *peerPolicy) owns(table uint32) bool {
 	return table >= p.tableBase && table <= p.tableBase+maxPeerID
 }
-
-func (p *peerPolicy) nftEnabled() bool { return p.nftTable != "" }
 
 func (p *peerPolicy) defaultRoute(dev dpproto.DeviceInfo, id, mtu uint32) *netlink.Route {
 	return &netlink.Route{
@@ -83,7 +69,7 @@ func (p *peerPolicy) setup(dev dpproto.DeviceInfo, id, mtu uint32) error {
 			return fmt.Errorf("rule for table %d: %w", p.table(id), err)
 		}
 	}
-	return p.nft(p.addElements([]uint32{id}))
+	return p.nftAdd(id)
 }
 
 func (p *peerPolicy) teardown(id uint32) error {
@@ -94,7 +80,7 @@ func (p *peerPolicy) teardown(id uint32) error {
 		}
 	}
 	keep(p.dropTable(p.table(id)))
-	keep(p.nft(p.destroyElements([]uint32{p.table(id)}, []uint32{id})))
+	keep(p.nftDel(id))
 	return first
 }
 
@@ -182,131 +168,47 @@ func (p *peerPolicy) sync(dev dpproto.DeviceInfo, want map[uint32]uint32, gc boo
 }
 
 func (p *peerPolicy) syncNft(want map[uint32]uint32, gc bool) error {
-	if !p.nftEnabled() {
+	if p.sets == nil {
 		return nil
 	}
-	marks, ids, err := p.nftState()
-	if err != nil {
-		return err
-	}
-	var staleMarks, staleIDs, missing []uint32
-	for id, mark := range ids {
-		if _, ok := want[id]; ok && mark != p.table(id) || !ok && gc {
-			staleIDs = append(staleIDs, id)
-		}
-	}
-	if gc {
-		for mark := range marks {
-			if _, ok := want[mark-p.tableBase]; p.owns(mark) && !ok {
-				staleMarks = append(staleMarks, mark)
+	return p.sets.update(gc, func(marks map[uint32]bool, ids map[uint32]uint32) nftPlan {
+		plan := nftPlan{putIDs: map[uint32]uint32{}}
+		for id := range ids {
+			if _, ok := want[id]; !ok && gc {
+				plan.delIDs = append(plan.delIDs, id)
 			}
 		}
-	}
-	for id := range want {
-		if !marks[p.table(id)] || ids[id] != p.table(id) {
-			missing = append(missing, id)
+		if gc {
+			for mark := range marks {
+				if _, ok := want[mark-p.tableBase]; p.owns(mark) && !ok {
+					plan.delMarks = append(plan.delMarks, mark)
+				}
+			}
 		}
-	}
-	if len(staleMarks)+len(staleIDs)+len(missing) == 0 {
+		for id := range want {
+			plan.addMarks = append(plan.addMarks, p.table(id))
+			plan.putIDs[id] = p.table(id)
+		}
+		return plan
+	})
+}
+
+func (p *peerPolicy) nftAdd(id uint32) error {
+	if p.sets == nil {
 		return nil
 	}
-	return p.nft(p.destroyElements(staleMarks, staleIDs) + p.addElements(missing))
+	return p.sets.update(false, func(map[uint32]bool, map[uint32]uint32) nftPlan {
+		return nftPlan{addMarks: []uint32{p.table(id)}, putIDs: map[uint32]uint32{id: p.table(id)}}
+	})
 }
 
-func (p *peerPolicy) addElements(ids []uint32) string {
-	if !p.nftEnabled() || len(ids) == 0 {
-		return ""
-	}
-	marks := make([]string, 0, len(ids))
-	pairs := make([]string, 0, len(ids))
-	for _, id := range ids {
-		marks = append(marks, fmt.Sprint(p.table(id)))
-		pairs = append(pairs, fmt.Sprintf("%d : %d", id, p.table(id)))
-	}
-	return fmt.Sprintf("add element %s %s { %s }\nadd element %s %s { %s }\n",
-		p.nftTable, p.markSet, strings.Join(marks, ", "), p.nftTable, p.idMap, strings.Join(pairs, ", "))
-}
-
-func (p *peerPolicy) destroyElements(marks, ids []uint32) string {
-	if !p.nftEnabled() {
-		return ""
-	}
-	var b strings.Builder
-	for _, id := range ids {
-		fmt.Fprintf(&b, "destroy element %s %s { %d }\n", p.nftTable, p.idMap, id)
-	}
-	for _, mark := range marks {
-		fmt.Fprintf(&b, "destroy element %s %s { %d }\n", p.nftTable, p.markSet, mark)
-	}
-	return b.String()
-}
-
-func (p *peerPolicy) nft(script string) error {
-	if script == "" {
+func (p *peerPolicy) nftDel(id uint32) error {
+	if p.sets == nil {
 		return nil
 	}
-	_, err := runNft([]string{"-f", "-"}, script)
-	return err
-}
-
-func (p *peerPolicy) nftState() (marks map[uint32]bool, ids map[uint32]uint32, err error) {
-	var set, idMap []json.RawMessage
-	if set, err = p.nftElems("set", p.markSet); err != nil {
-		return nil, nil, err
-	}
-	if idMap, err = p.nftElems("map", p.idMap); err != nil {
-		return nil, nil, err
-	}
-	marks = make(map[uint32]bool, len(set))
-	for _, e := range set {
-		var m uint32
-		if json.Unmarshal(e, &m) == nil {
-			marks[m] = true
-		}
-	}
-	ids = make(map[uint32]uint32, len(idMap))
-	for _, e := range idMap {
-		var kv []uint32
-		if json.Unmarshal(e, &kv) == nil && len(kv) == 2 {
-			ids[kv[0]] = kv[1]
-		}
-	}
-	return marks, ids, nil
-}
-
-func (p *peerPolicy) nftElems(kind, name string) ([]json.RawMessage, error) {
-	args := append([]string{"-j", "list", kind}, strings.Fields(p.nftTable)...)
-	out, err := runNft(append(args, name), "")
-	if err != nil {
-		return nil, err
-	}
-	var doc struct {
-		Nftables []map[string]struct {
-			Elem []json.RawMessage `json:"elem"`
-		} `json:"nftables"`
-	}
-	if err := json.Unmarshal(out, &doc); err != nil {
-		return nil, fmt.Errorf("nft %s %s: bad JSON: %w", kind, name, err)
-	}
-	for _, item := range doc.Nftables {
-		if obj, ok := item[kind]; ok {
-			return obj.Elem, nil
-		}
-	}
-	return nil, nil
-}
-
-func runNft(args []string, stdin string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), nftTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "nft", args...)
-	cmd.Stdin = strings.NewReader(stdin)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("nft %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
-	}
-	return stdout.Bytes(), nil
+	return p.sets.update(false, func(map[uint32]bool, map[uint32]uint32) nftPlan {
+		return nftPlan{delMarks: []uint32{p.table(id)}, delIDs: []uint32{id}}
+	})
 }
 
 func sortedIDs[V any](m map[uint32]V) []uint32 {
