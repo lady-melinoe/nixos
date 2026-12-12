@@ -1,0 +1,14 @@
+diff --git a/libfprint/drivers/goodixtls/goodix55x4.c b/libfprint/drivers/goodixtls/goodix55x4.c
+index 0f9ecdf..47a6fd6 100644
+--- a/libfprint/drivers/goodixtls/goodix55x4.c
++++ b/libfprint/drivers/goodixtls/goodix55x4.c
+@@ -450,6 +450,9 @@ static void fdt_poll_cb(FpDevice *dev, guint8 *data, guint16 len,
+ 
+   guint32 dev_pm = fdt_deviation_permille(self->fdt_baseline, level);
+   gboolean deviated = dev_pm > threshold;
++  g_debug("fdt %s: level %u baseline %u deviation %u/1000 threshold %u",
++          wait_for_deviation ? "down" : "up", level, self->fdt_baseline,
++          dev_pm, threshold);
+   if (wait_for_deviation ? deviated : !deviated) {
+     fpi_ssm_next_state(ssm);
+     return;
