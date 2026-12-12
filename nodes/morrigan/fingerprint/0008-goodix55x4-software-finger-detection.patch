@@ -1,5 +1,5 @@
 diff --git a/libfprint/drivers/goodixtls/goodix55x4.c b/libfprint/drivers/goodixtls/goodix55x4.c
-index 042a411..a86b6f1 100644
+index 042a411..6219c4b 100644
 --- a/libfprint/drivers/goodixtls/goodix55x4.c
 +++ b/libfprint/drivers/goodixtls/goodix55x4.c
 @@ -63,6 +63,13 @@ struct _FpiDeviceGoodixTls55X4 {
@@ -129,7 +129,7 @@ index 042a411..a86b6f1 100644
      break;
    case SCAN_STAGE_GET_IMG:
      g_print("SWITCH TO GET IMAGE\n");
-@@ -731,16 +829,12 @@ static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
+@@ -731,18 +829,15 @@ static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
          sizeof(fdt_switch_state_mode2_55X4), NULL, check_none_cmd, ssm);
      break;
    case SCAN_STAGE_SWITCH_TO_FDT_UP_NO_REPLY:
@@ -149,8 +149,11 @@ index 042a411..a86b6f1 100644
 +        sizeof(fdt_switch_state_mode_55X4), NULL, fdt_poll_up_cb, ssm);
      break;
    case SCAN_STAGE_SWITCH_TO_FDT_DONE:
++    fpi_ssm_mark_completed(ssm);
      fpi_image_device_report_finger_status(img_dev, FALSE);
-@@ -783,7 +877,16 @@ static void write_sensor_complete(FpDevice *dev, gpointer user_data,
+     break;
+   }
+@@ -783,7 +878,19 @@ static void write_sensor_complete(FpDevice *dev, gpointer user_data,
    scan_get_img(dev, user_data);
  }
  
@@ -159,6 +162,9 @@ index 042a411..a86b6f1 100644
  static void scan_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
 +  FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
 +
++  if (self->scan_ssm != ssm) {
++    return;
++  }
 +  self->scan_ssm = NULL;
 +  if (self->deactivate_pending) {
 +    self->deactivate_pending = FALSE;
@@ -167,7 +173,7 @@ index 042a411..a86b6f1 100644
    if (error) {
      fp_err("failed to scan: %s (code: %d)", error->message, error->code);
      return;
-@@ -795,6 +898,12 @@ static void scan_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
+@@ -795,6 +902,12 @@ static void scan_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
  static void sleep_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
    if (error) {
      fp_err("failed to sleep: %s (code: %d)", error->message, error->code);
@@ -180,7 +186,7 @@ index 042a411..a86b6f1 100644
      return;
    }
    g_print("finished sleep!");
-@@ -802,8 +911,11 @@ static void sleep_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
+@@ -802,8 +915,11 @@ static void sleep_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
  }
  
  static void scan_start(FpiDeviceGoodixTls55X4 *dev) {
@@ -194,7 +200,7 @@ index 042a411..a86b6f1 100644
  }
  
  static void sleep_start(FpDevice *dev, gpointer user_data) {
-@@ -861,7 +973,13 @@ static void dev_change_state(FpImageDevice *img_dev,
+@@ -861,7 +977,13 @@ static void dev_change_state(FpImageDevice *img_dev,
  
  
  static void dev_deactivate(FpImageDevice *img_dev) {

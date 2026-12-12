@@ -1,5 +1,5 @@
 diff --git a/libfprint/drivers/goodixtls/goodix55x4.c b/libfprint/drivers/goodixtls/goodix55x4.c
-index a86b6f1..0d3e9ea 100644
+index 6219c4b..3a1232c 100644
 --- a/libfprint/drivers/goodixtls/goodix55x4.c
 +++ b/libfprint/drivers/goodixtls/goodix55x4.c
 @@ -461,6 +461,9 @@ static void fdt_poll_cb(FpDevice *dev, guint8 *data, guint16 len,
