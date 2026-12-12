@@ -19,6 +19,4 @@ in
     enable = true;
     package = pkgs.fprintd.override { libfprint = libfprint-goodix55b4; };
   };
-
-  systemd.services.fprintd.environment.G_MESSAGES_DEBUG = "all";
 }

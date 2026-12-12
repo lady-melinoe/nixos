@@ -7,33 +7,6 @@ let
   loginctl = "${pkgs.systemd}/bin/loginctl";
   lockCommand = "${playerctl} -a pause & ${hyprlock} --grace 0 --immediate-render --no-fade-in";
 
-  fprintState = "\${XDG_RUNTIME_DIR:-/tmp}/hyprlock-fprint-state";
-  fprintLock = "\${XDG_RUNTIME_DIR:-/tmp}/hyprlock-fprint-lock";
-
-  fprintBind = pkgs.writeShellScriptBin "hyprlock-fprint-bind" ''
-    state="${fprintState}"
-    exec 9>"${fprintLock}"
-    ${pkgs.util-linux}/bin/flock -n 9 || exit 0
-    trap 'rm -f "$state"; pkill -x -USR2 hyprlock' EXIT
-    echo waiting > "$state"
-    pkill -x -USR2 hyprlock
-    if timeout 5 fprintd-verify melinoe; then
-      pkill -x -USR1 hyprlock
-    else
-      echo failed > "$state"
-      pkill -x -USR2 hyprlock
-      sleep 1
-    fi
-  '';
-
-  fprintLabel = pkgs.writeShellScript "hyprlock-fprint-label" ''
-    case "$(cat "${fprintState}" 2>/dev/null)" in
-      waiting) echo '<span foreground="#33ccff">Touch the fingerprint sensor</span>' ;;
-      failed) echo '<span foreground="#ff3355">Fingerprint failed</span>' ;;
-      *) echo 'Use fingerprint' ;;
-    esac
-  '';
-
   label =
     extra:
     {
@@ -47,8 +20,6 @@ let
     // extra;
 in
 {
-  home.packages = [ fprintBind ];
-
   services.hypridle = {
     enable = true;
     settings = {
@@ -130,9 +101,8 @@ in
           valign = "bottom";
         }
         (label {
-          text = "cmd[update:0:true] ${fprintLabel}";
+          text = "$FPRINTPROMPT";
           position = "0, -100";
-          onclick = lib.getExe fprintBind;
         })
         (label {
           text = "⌨ Keyboard";
@@ -144,7 +114,7 @@ in
         enabled = true;
         module = "hyprlock";
       };
-      auth.fingerprint.enabled = false;
+      auth.fingerprint.enabled = true;
     };
   };
 }

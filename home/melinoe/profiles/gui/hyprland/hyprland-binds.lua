@@ -37,13 +37,6 @@ hl.bind(mainMod .. " + a",       hl.dsp.exec_cmd("killall activate-linux || acti
 hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd("hyprmoncfg rotation toggle"))
 hl.bind(mainMod .. " + K",       hl.dsp.exec_cmd("killall -s 34 wvkbd-melinoe"), { locked = true })
 
-hl.bind("Right", hl.dsp.exec_cmd("pgrep -x hyprlock && hyprlock-fprint-bind"), {
-    locked = true,
-    release = true,
-    non_consuming = true,
-    transparent = true,
-})
-
 hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"), { locked = true })
 hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
 hl.bind("XF86AudioPlay",  hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })
