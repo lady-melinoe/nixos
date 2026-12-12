@@ -12,7 +12,7 @@
       theme = "Kitty Default";
       font-family = "Noto Sans Mono";
       font-size = 16;
-      term = "ghostty";
+      term = "xterm-ghostty";
       shell-integration = "none";
       #     gtk-adwaita = false; seems to be broken on nix? idk.
       gtk-titlebar = false;
