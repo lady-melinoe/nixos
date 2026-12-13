@@ -5,8 +5,11 @@ import Quickshell
 import Quickshell.Wayland
 import "modules" as Modules
 import "." as Bar
+import "lock" as Lock
 
 ShellRoot {
+    Lock.Lock {}
+
     PanelWindow {
         id: panel
         WlrLayershell.namespace: "bar"

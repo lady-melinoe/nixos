@@ -107,8 +107,10 @@ hl.config({
     },
 
     misc = {
-        force_default_wallpaper = 2,
-        disable_hyprland_logo   = true,
+        force_default_wallpaper    = 2,
+        disable_hyprland_logo      = true,
+        session_lock_xray          = true,
+        allow_session_lock_restore = true,
     },
 })
 

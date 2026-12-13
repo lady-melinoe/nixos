@@ -2,8 +2,8 @@
 {
   programs.quickshell = {
     enable = true;
-    configs.bar = ./qml;
-    activeConfig = "bar";
+    configs.mel-shell = ./qml;
+    activeConfig = "mel-shell";
     systemd.enable = true;
   };
 

@@ -156,7 +156,7 @@ index 4cc4d1b..d438d2e 100644
      if (TF == CM_TRANSFER_FUNCTION_GAMMA22 || TF == CM_TRANSFER_FUNCTION_SRGB)
          return m_imageDescription;
 diff --git a/src/render/OpenGL.cpp b/src/render/OpenGL.cpp
-index cb2801c..f17d373 100644
+index cb2801c..3a7c943 100644
 --- a/src/render/OpenGL.cpp
 +++ b/src/render/OpenGL.cpp
 @@ -75,6 +75,22 @@ CBox Render::GL::resolveBlurUV(const CBox& destinationBox, const Vector2D& textu
@@ -193,7 +193,7 @@ index cb2801c..f17d373 100644
  
      const auto TOPLEFT  = newBox.pos();
      const auto FULLSIZE = newBox.size();
-@@ -1312,6 +1329,19 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
+@@ -1312,6 +1329,21 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
          }
          shader->setUniformMatrix3fv(SHADER_CONVERT_MATRIX, 1, false, primariesConversionCache[cacheKey]);
  
@@ -209,11 +209,13 @@ index cb2801c..f17d373 100644
 +        };
 +        shader->setUniformMatrix3fv(SHADER_MIRROR_CONVERT_MATRIX, 1, false, glMirrorMatrix);
 +        shader->setUniformInt(SHADER_MIRROR_TF, mirrorLMS ? CM_TRANSFER_FUNCTION_GAMMA22 : CM_TRANSFER_FUNCTION_SRGB);
++        shader->setUniformFloat2(SHADER_MIRROR_TF_RANGE, sdrMinLuminance >= 0 ? sdrMinLuminance : SDR_MIN_LUMINANCE,
++                                 sdrMaxLuminance > 0 ? sc<float>(sdrMaxLuminance) : SDR_MAX_LUMINANCE);
 +
          const auto mat = settings.dstPrimaries2XYZ;
          // clang-format off
          const std::array<GLfloat, 9> glTargetPrimariesXYZ = {
-@@ -2233,7 +2263,8 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box,
+@@ -2233,7 +2265,8 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box,
  
      const auto converted = g_pHyprRenderer->getConvertedColor(ctx, color.stripA());
      shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, color.a);
@@ -223,7 +225,7 @@ index cb2801c..f17d373 100644
  
      shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
      shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
-@@ -2342,7 +2373,8 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, int
+@@ -2342,7 +2375,8 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, int
  
      const auto converted = g_pHyprRenderer->getConvertedColor(ctx, color.stripA());
      shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, color.a * a);
@@ -274,53 +276,58 @@ index a748a54..6928ed8 100644
          if (ctx.m_data.surface->m_colorManagement.valid()) {
              if (sdrEOTF == NTransferFunction::TF_FORCED_GAMMA22 && imageDescription->value().transferFunction == NColorManagement::eTransferFunction::CM_TRANSFER_FUNCTION_SRGB)
 diff --git a/src/render/Shader.cpp b/src/render/Shader.cpp
-index 5a49d13..e41abef 100644
+index 5a49d13..12349dc 100644
 --- a/src/render/Shader.cpp
 +++ b/src/render/Shader.cpp
-@@ -141,6 +141,8 @@ void CShader::getUniformLocations() {
+@@ -141,6 +141,9 @@ void CShader::getUniformLocations() {
      m_uniformLocations[SHADER_SDR_SATURATION]       = getUniform("sdrSaturation");
      m_uniformLocations[SHADER_SDR_BRIGHTNESS]       = getUniform("sdrBrightnessMultiplier");
      m_uniformLocations[SHADER_CONVERT_MATRIX]       = getUniform("convertMatrix");
 +    m_uniformLocations[SHADER_MIRROR_CONVERT_MATRIX] = getUniform("mirrorConvertMatrix");
 +    m_uniformLocations[SHADER_MIRROR_TF]             = getUniform("mirrorTF");
++    m_uniformLocations[SHADER_MIRROR_TF_RANGE]       = getUniform("mirrorTFRange");
      m_uniformLocations[SHADER_LUT_3D]               = getUniform("iccLut3D");
      m_uniformLocations[SHADER_LUT_SIZE]             = getUniform("iccLutSize");
      m_uniformLocations[SHADER_TONEMAP_MODE]         = getUniform("tonemapMode");
 diff --git a/src/render/Shader.hpp b/src/render/Shader.hpp
-index 1d8feb9..aed953d 100644
+index 1d8feb9..1cccbdb 100644
 --- a/src/render/Shader.hpp
 +++ b/src/render/Shader.hpp
-@@ -20,6 +20,8 @@ enum eShaderUniform : uint8_t {
+@@ -20,6 +20,9 @@ enum eShaderUniform : uint8_t {
      SHADER_SDR_SATURATION,
      SHADER_SDR_BRIGHTNESS,
      SHADER_CONVERT_MATRIX,
 +    SHADER_MIRROR_CONVERT_MATRIX,
 +    SHADER_MIRROR_TF,
++    SHADER_MIRROR_TF_RANGE,
      SHADER_TEX,
      SHADER_ALPHA,
      SHADER_POS_ATTRIB,
 diff --git a/src/render/shaders/glsl/cm_helpers.glsl b/src/render/shaders/glsl/cm_helpers.glsl
-index 41c24f0..aa1cc0b 100644
+index 41c24f0..59415a3 100644
 --- a/src/render/shaders/glsl/cm_helpers.glsl
 +++ b/src/render/shaders/glsl/cm_helpers.glsl
-@@ -8,6 +8,11 @@
+@@ -8,6 +8,12 @@
  #include "defines.h"
  #include "constants.h"
  
 +#if USE_MIRROR
 +uniform mat3 mirrorConvertMatrix;
 +uniform int  mirrorTF;
++uniform vec2 mirrorTFRange;
 +#endif
 +
  #if USE_SDR_MOD
  vec4 saturate(vec4 color, mat3 primaries, float saturation) {
      if (saturation == 1.0)
-@@ -251,7 +256,7 @@ vec4
+@@ -251,8 +257,8 @@ vec4
  
  #if USE_MIRROR
      // TODO HDR -> SDR tonemap
 -    vec4 mirrorColor = fromLinearNit(pixColor, CM_TRANSFER_FUNCTION_SRGB,
+-                                     srcTF == CM_TRANSFER_FUNCTION_GAMMA22 || srcTF == CM_TRANSFER_FUNCTION_SRGB ? srcTFRange : vec2(SDR_MIN_LUMINANCE, SDR_MAX_LUMINANCE));
 +    vec4 mirrorColor = fromLinearNit(vec4(mirrorConvertMatrix * pixColor.rgb, pixColor.a), mirrorTF,
-                                      srcTF == CM_TRANSFER_FUNCTION_GAMMA22 || srcTF == CM_TRANSFER_FUNCTION_SRGB ? srcTFRange : vec2(SDR_MIN_LUMINANCE, SDR_MAX_LUMINANCE));
++                                     srcTF == CM_TRANSFER_FUNCTION_GAMMA22 || srcTF == CM_TRANSFER_FUNCTION_SRGB ? srcTFRange : mirrorTFRange);
  #endif
      pixColor = fromLinearNit(pixColor, dstTF, dstTFRange);
+ #if USE_SDR_MOD

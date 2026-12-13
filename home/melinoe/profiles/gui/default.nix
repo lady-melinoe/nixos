@@ -1,6 +1,6 @@
 {
   imports = [
-    ./bar
+    ./mel-shell
     ./ghostty.nix
     ./hyprland
     ./packages.nix
