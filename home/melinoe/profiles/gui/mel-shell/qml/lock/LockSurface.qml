@@ -144,23 +144,10 @@ Item {
         opacity: root.seamOpacity
     }
 
-    SystemClock {
-        id: clock
-        precision: SystemClock.Minutes
-    }
-
     Item {
         id: deco
         width: root.width
         height: root.height
-
-        Text {
-            anchors.centerIn: parent
-            text: Qt.formatDateTime(clock.date, "dddd d MMMM")
-            color: root.text
-            opacity: 0.8
-            font.pixelSize: Math.round(root.height * 0.025)
-        }
     }
 
     Item {
