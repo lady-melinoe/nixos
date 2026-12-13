@@ -73,6 +73,8 @@
 
   security.pam.services.hyprlock = { };
   security.pam.services.hyprlock.fprintAuth = false;
+  security.pam.services.mel-shell = { };
+  security.pam.services.mel-shell.fprintAuth = false;
   services.pipewire = {
     enable = true;
     alsa.enable = true;

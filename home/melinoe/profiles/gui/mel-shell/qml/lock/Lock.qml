@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Services.Pam
 import Quickshell.Wayland
 
 Scope {
@@ -15,6 +16,84 @@ Scope {
     readonly property bool overlayWanted: phase === "locked" || phase === "releasing" || phase === "opening"
     property bool overlayReady: false
 
+    property string password: ""
+    property bool authBusy: false
+    property bool authResponded: false
+    property string authMessage: ""
+    property int authFailures: 0
+
+    readonly property bool acceptingInput: (phase === "closing" || phase === "locked") && !authBusy
+
+    signal authFailed
+
+    function typeKey(event: var): void {
+        if (!acceptingInput)
+            return;
+        if (event.key === Qt.Key_Escape) {
+            password = "";
+            authMessage = "";
+        } else if (event.key === Qt.Key_Backspace) {
+            password = (event.modifiers & Qt.ControlModifier) ? "" : password.slice(0, -1);
+        } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            submit();
+        } else if (event.text.length > 0 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
+            password += event.text;
+            authMessage = "";
+        }
+    }
+
+    function submit(): void {
+        if (password.length === 0 || authBusy)
+            return;
+        authBusy = true;
+        authResponded = false;
+        if (!pam.start())
+            authFinished(false, "couldn't start authentication");
+    }
+
+    function authFinished(ok: bool, message: string): void {
+        password = "";
+        authBusy = false;
+        if (ok) {
+            authMessage = "";
+            authFailures = 0;
+            requestUnlock();
+        } else {
+            authMessage = message;
+            authFailures += 1;
+            authFailed();
+        }
+    }
+
+    PamContext {
+        id: pam
+
+        config: "mel-shell"
+
+        onPamMessage: {
+            if (!responseRequired)
+                return;
+            if (shell.authResponded) {
+                abort();
+                shell.authFinished(false, message);
+                return;
+            }
+            shell.authResponded = true;
+            respond(shell.password);
+        }
+
+        onCompleted: result => {
+            if (result === PamResult.Success)
+                shell.authFinished(true, "");
+            else if (result === PamResult.MaxTries)
+                shell.authFinished(false, "too many attempts");
+            else
+                shell.authFinished(false, "wrong password");
+        }
+
+        onError: error => shell.authFinished(false, PamError.toString(error))
+    }
+
     onOverlayWantedChanged: {
         overlayReady = false;
         if (overlayWanted)
@@ -24,6 +103,8 @@ Scope {
     function requestLock(): void {
         if (phase !== "idle")
             return;
+        password = "";
+        authMessage = "";
         phase = "closing";
         lock.locked = true;
         safetyUnlock.restart();
@@ -33,6 +114,8 @@ Scope {
         if (phase === "locked")
             return;
         mover.stop();
+        password = "";
+        authMessage = "";
         progress = 1;
         phase = "locked";
         lock.locked = true;
@@ -122,10 +205,6 @@ Scope {
             shell.lockNow();
         }
 
-        function unlock(): void {
-            shell.requestUnlock();
-        }
-
         function state(): string {
             return shell.phase + (lock.locked ? " locked" : " unlocked") + (lock.secure ? " secure" : "");
         }
@@ -149,9 +228,15 @@ Scope {
                 progress: shell.progress
 
                 Keys.onPressed: event => {
-                    if (event.key === Qt.Key_Escape)
-                        shell.requestUnlock();
+                    shell.typeKey(event);
+                    event.accepted = true;
                 }
+            }
+
+            PasswordDots {
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: Math.round(parent.height * 0.7)
+                lock: shell
             }
         }
     }
