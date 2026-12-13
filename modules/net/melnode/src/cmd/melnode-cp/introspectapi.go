@@ -17,8 +17,7 @@ type introspectAPI struct {
 	interval time.Duration
 
 	snap atomic.Pointer[introspectSnapshot]
-	stop chan struct{}
-	wg   sync.WaitGroup
+	mu   sync.Mutex
 }
 
 type introspectSnapshot struct {
@@ -31,7 +30,7 @@ func newIntrospectAPI(pv *PathVector, addr string, interval time.Duration) (*int
 	if err != nil {
 		return nil, err
 	}
-	a := &introspectAPI{pv: pv, listener: l, interval: interval, stop: make(chan struct{})}
+	a := &introspectAPI{pv: pv, listener: l, interval: interval}
 	mux := http.NewServeMux()
 	for _, path := range readPaths {
 		mux.HandleFunc(path, getOnly(a.serve(path)))
@@ -54,9 +53,6 @@ func newIntrospectAPI(pv *PathVector, addr string, interval time.Duration) (*int
 }
 
 func (a *introspectAPI) Start() {
-	a.refresh()
-	a.wg.Add(1)
-	go a.refreshLoop()
 	go func() {
 		if err := a.server.Serve(a.listener); err != nil && err != http.ErrServerClosed {
 			a.pv.node.log.Errorf("introspect API: Serve failed: %v", err)
@@ -66,22 +62,23 @@ func (a *introspectAPI) Start() {
 
 func (a *introspectAPI) Stop() {
 	_ = a.server.Close()
-	close(a.stop)
-	a.wg.Wait()
 }
 
-func (a *introspectAPI) refreshLoop() {
-	defer a.wg.Done()
-	tick := time.NewTicker(a.interval)
-	defer tick.Stop()
-	for {
-		select {
-		case <-a.stop:
-			return
-		case <-tick.C:
-			a.refresh()
-		}
+func (a *introspectAPI) fresh(s *introspectSnapshot) bool {
+	return s != nil && time.Since(s.generatedAt) < a.interval
+}
+
+func (a *introspectAPI) current() *introspectSnapshot {
+	if s := a.snap.Load(); a.fresh(s) {
+		return s
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s := a.snap.Load(); a.fresh(s) {
+		return s
+	}
+	a.refresh()
+	return a.snap.Load()
 }
 
 func (a *introspectAPI) refresh() {
@@ -105,7 +102,7 @@ func (a *introspectAPI) refresh() {
 
 func (a *introspectAPI) serve(path string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
-		s := a.snap.Load()
+		s := a.current()
 		if s == nil {
 			http.Error(w, "no snapshot yet", http.StatusServiceUnavailable)
 			return

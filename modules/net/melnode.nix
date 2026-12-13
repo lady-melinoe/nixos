@@ -228,6 +228,9 @@ in
     boot.kernel.sysctl = {
       "net.core.rmem_max" = lib.mkDefault 33554432;
       "net.core.wmem_max" = lib.mkDefault 33554432;
+      # UDP receivers that don't size their own buffer get ~100 ms at 300 Mbit/s, not ~5 ms:
+      # iperf3's default ~208 KiB overflowed on a steal-starved Oracle node (25% loss; 2.7% at 4 MiB).
+      "net.core.rmem_default" = lib.mkDefault 4194304;
       # A single flow over mel0 queues ~2 ms inside the tunnel under load; with the default
       # 4 MiB cap the sender spends ~a quarter of its time send-buffer limited (8 -> 9.9 Gbit/s).
       "net.ipv4.tcp_wmem" = lib.mkDefault "4096 16384 33554432";
