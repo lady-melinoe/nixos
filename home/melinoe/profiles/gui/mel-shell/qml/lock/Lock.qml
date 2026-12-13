@@ -235,7 +235,8 @@ Scope {
 
             PasswordDots {
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: Math.round(parent.height * 0.7)
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: Math.round(parent.height * 0.08)
                 lock: shell
             }
         }

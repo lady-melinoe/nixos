@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Effects
 import Quickshell
-import Quickshell.Io
 
 Item {
     id: root
@@ -150,38 +149,13 @@ Item {
         precision: SystemClock.Minutes
     }
 
-    FileView {
-        id: hostname
-        path: "/etc/hostname"
-        blockLoading: true
-    }
-
     Item {
         id: deco
         width: root.width
         height: root.height
 
         Text {
-            id: time
             anchors.centerIn: parent
-            text: Qt.formatDateTime(clock.date, "HH:mm")
-            color: root.text
-            font.pixelSize: Math.round(root.height * 0.18)
-            font.weight: Font.Light
-        }
-
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: time.top
-            text: hostname.text().trim()
-            color: root.accent
-            font.pixelSize: Math.round(root.height * 0.025)
-            font.letterSpacing: 4
-        }
-
-        Text {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.top: time.bottom
             text: Qt.formatDateTime(clock.date, "dddd d MMMM")
             color: root.text
             opacity: 0.8
