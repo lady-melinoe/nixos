@@ -7,7 +7,7 @@
 
     settings = {
       background = "#000000";
-      background-opacity = 0.6;
+      background-opacity = 0.65;
       background-blur = false;
       theme = "Kitty Default";
       font-family = "Noto Sans Mono";
