@@ -222,6 +222,9 @@ in
     boot.extraModulePackages = [ kmod ];
     boot.kernelModules = [ "melinoe-vpn" ];
     boot.extraModprobeConfig = lib.mkIf cfg.inlineCrypto "options melinoe-vpn inline_crypto=1";
+    services.udev.extraRules = ''
+      ACTION=="add", SUBSYSTEM=="net", KERNEL=="${interface}", RUN+="${pkgs.ethtool}/bin/ethtool -K $name rx-udp-gro-forwarding on"
+    '';
 
     # Let applications on the far side of mel0 take socket buffers big enough for
     # 10G-class flows (iperf3 -w 16M, UDP_GRO receivers); 4 MiB overflowed at ~10 Gbit/s.

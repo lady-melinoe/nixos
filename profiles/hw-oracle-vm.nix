@@ -12,6 +12,11 @@
     "sd_mod"
   ];
   boot.kernelModules = [ "kvm-amd" ];
+  boot.kernelParams = [ "nr_cpus=1" ];
+
+  services.udev.extraRules = ''
+    ACTION=="add", SUBSYSTEM=="net", DRIVERS=="virtio_net", ATTR{napi_defer_hard_irqs}="2", ATTR{gro_flush_timeout}="50000"
+  '';
 
   melinoe.melnode.inlineCrypto = true;
 }

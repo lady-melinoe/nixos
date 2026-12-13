@@ -322,10 +322,15 @@ in
       "net.ipv4.conf.default.rp_filter" = 2;
     };
 
-    services.udev.extraRules = lib.mkIf enabled ''
-      ACTION=="add", SUBSYSTEM=="net", KERNEL=="vm-*", RUN+="${pkgs.procps}/bin/sysctl -qw net.ipv4.conf.%k.rp_filter=1"
-      ACTION=="add", SUBSYSTEM=="net", DRIVERS=="igb", RUN+="${pkgs.ethtool}/bin/ethtool -G $name rx 4096"
-    '';
+    services.udev.extraRules = lib.mkIf enabled (
+      ''
+        ACTION=="add", SUBSYSTEM=="net", KERNEL=="vm-*", RUN+="${pkgs.procps}/bin/sysctl -qw net.ipv4.conf.%k.rp_filter=1"
+        ACTION=="add", SUBSYSTEM=="net", DRIVERS=="igb", RUN+="${pkgs.ethtool}/bin/ethtool -G $name rx 4096"
+      ''
+      + lib.concatMapStrings (name: ''
+        ACTION=="add", SUBSYSTEM=="net", KERNEL=="${name}", RUN+="${pkgs.ethtool}/bin/ethtool -K $name rx-udp-gro-forwarding on"
+      '') (lib.concatMap (uplink: lib.optionals (!uplink.wifi) uplink.interfaces) cfg)
+    );
 
     systemd.services.melinoe-inet-setup = lib.mkIf enabled {
       description = "Configure policy routing around the uplink interfaces";
