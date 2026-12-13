@@ -1,0 +1,326 @@
+diff --git a/src/config/values/ConfigValues.cpp b/src/config/values/ConfigValues.cpp
+index deabc8a..538730a 100644
+--- a/src/config/values/ConfigValues.cpp
++++ b/src/config/values/ConfigValues.cpp
+@@ -685,6 +685,10 @@ std::vector<SP<IValue>> Values::getConfigValues() {
+         MS<Int>("render:non_shader_cm_interop", "non_shader_cm interaction with ctm proto (hyprsunset and similar).", 2,
+                 {.min = 0, .max = 2, .map = OptionMap{{"disable", 0}, {"enable", 1}, {"auto", 2}}}),
+         MS<Int>("render:fp16_sdr_tf", "Internal workbuffer transfer function for fp16 in SDR mode", 0, {.min = 0, .max = 1, .map = OptionMap{{"monitor", 0}, {"linear", 1}}}),
++        MS<Int>("render:blend_space",
++                "Colour space translucent surfaces blend in, in SDR and HDR mode and in screen copies. default keeps the stock behaviour, srgb blends like SDR, lms "
++                "blends in a perceptual cone space with SDR opacity behaviour. srgb and lms use the FP16 work buffer unless render:use_fp16 is disabled",
++                0, {.min = 0, .max = 2, .map = OptionMap{{"default", 0}, {"srgb", 1}, {"lms", 2}}}),
+         MS<Int>("render:not_shown_fifo_lock",
+                 "Control fifo locking for not shown surfaces. always - use fifo lock for any surface, ignore_unfocused - ignore render_unfocused windows, never - skip locking "
+                 "invisible surfaces",
+diff --git a/src/helpers/cm/ColorManagement.hpp b/src/helpers/cm/ColorManagement.hpp
+index 76bcf97..32b701d 100644
+--- a/src/helpers/cm/ColorManagement.hpp
++++ b/src/helpers/cm/ColorManagement.hpp
+@@ -122,6 +122,13 @@ namespace NColorManagement {
+ 
+         inline const auto DEFAULT_PRIMARIES = BT709;
+ 
++        inline const auto OKLAB_LMS = SPCPRimaries{
++            .red   = {.x = 1.105366, .y = -0.036557},
++            .green = {.x = -4.194776, .y = 8.364410},
++            .blue  = {.x = 0.156624, .y = -0.039915},
++            .white = {.x = 0.3127, .y = 0.3290},
++        };
++
+         inline const auto PAL_M = SPCPRimaries{
+             .red   = {.x = 0.67, .y = 0.33},
+             .green = {.x = 0.21, .y = 0.71},
+@@ -226,6 +233,9 @@ namespace NColorManagement {
+         eTransferFunction    transferFunction      = CM_TRANSFER_FUNCTION_GAMMA22;
+         float                transferFunctionPower = 1.0f;
+         bool                 isWindows             = false;
++        bool                 hasTFRangeOverride    = false;
++        float                tfRangeMin            = 0.0f;
++        float                tfRangeMax            = 0.0f;
+ 
+         bool                 primariesNameSet = false;
+         ePrimaries           primariesNamed   = CM_PRIMARIES_SRGB;
+@@ -268,7 +278,8 @@ namespace NColorManagement {
+             if (icc.present || d2.icc.present)
+                 return false;
+ 
+-            return isWindows == d2.isWindows && transferFunction == d2.transferFunction && transferFunctionPower == d2.transferFunctionPower &&
++            return isWindows == d2.isWindows && hasTFRangeOverride == d2.hasTFRangeOverride && tfRangeMin == d2.tfRangeMin && tfRangeMax == d2.tfRangeMax &&
++                transferFunction == d2.transferFunction && transferFunctionPower == d2.transferFunctionPower &&
+                 (primariesNameSet == d2.primariesNameSet && (primariesNameSet ? primariesNamed == d2.primariesNamed : primaries == d2.primaries)) &&
+                 masteringPrimaries == d2.masteringPrimaries && luminances == d2.luminances && masteringLuminances == d2.masteringLuminances && maxCLL == d2.maxCLL &&
+                 maxFALL == d2.maxFALL;
+@@ -281,6 +292,8 @@ namespace NColorManagement {
+         }
+ 
+         float getTFMinLuminance(float sdrMinLuminance = -1.0f) const {
++            if (hasTFRangeOverride)
++                return tfRangeMin;
+             switch (transferFunction) {
+                 case CM_TRANSFER_FUNCTION_EXT_LINEAR: return isWindows ? 0.0f : luminances.min;
+                 case CM_TRANSFER_FUNCTION_ST2084_PQ:
+@@ -300,6 +313,8 @@ namespace NColorManagement {
+         };
+ 
+         float getTFMaxLuminance(int sdrMaxLuminance = -1) const {
++            if (hasTFRangeOverride)
++                return tfRangeMax;
+             switch (transferFunction) {
+                 case CM_TRANSFER_FUNCTION_EXT_LINEAR:
+                     // Windows scRGB uses a fixed 80-nit scale, independently of the luminance metadata.
+@@ -450,6 +465,26 @@ namespace NColorManagement {
+         .primariesNamed   = NColorManagement::CM_PRIMARIES_SRGB,
+         .primaries        = NColorPrimaries::BT709,
+     });
++
++    enum eBlendSpace : uint8_t {
++        BLEND_SPACE_DEFAULT = 0,
++        BLEND_SPACE_SRGB    = 1,
++        BLEND_SPACE_LMS     = 2,
++    };
++
++    inline SImageDescription makeBlendSpaceDescription(eBlendSpace space, float min, float max, const SImageDescription::SPCLuminances& luminances) {
++        const bool lms = space == BLEND_SPACE_LMS;
++        return SImageDescription{
++            .transferFunction   = lms ? CM_TRANSFER_FUNCTION_GAMMA22 : CM_TRANSFER_FUNCTION_EXT_SRGB,
++            .hasTFRangeOverride = true,
++            .tfRangeMin         = min,
++            .tfRangeMax         = max,
++            .primariesNameSet   = !lms,
++            .primariesNamed     = CM_PRIMARIES_SRGB,
++            .primaries          = lms ? NColorPrimaries::OKLAB_LMS : NColorPrimaries::BT709,
++            .luminances         = luminances,
++        };
++    }
+ }
+ 
+ template <typename CharT>
+diff --git a/src/output/Monitor.cpp b/src/output/Monitor.cpp
+index 7775fca..95b3eca 100644
+--- a/src/output/Monitor.cpp
++++ b/src/output/Monitor.cpp
+@@ -2681,6 +2681,7 @@ bool CMonitor::needsUnmodifiedCopy() {
+ 
+ bool CMonitor::useFP16() {
+     static const auto PFP16 = CConfigValue<Hyprlang::INT>("render:use_fp16");
++    static const auto PBLEND = CConfigValue<Hyprlang::INT>("render:blend_space");
+ 
+     auto              isSRGB = [this] {
+         if (m_imageDescription->value().transferFunction != CM_TRANSFER_FUNCTION_SRGB && m_imageDescription->value().transferFunction != CM_TRANSFER_FUNCTION_GAMMA22)
+@@ -2693,11 +2694,12 @@ bool CMonitor::useFP16() {
+     };
+ 
+     // Auto: use FP16 if the monitor is not sRGB or is 10 bit
+-    return g_pHyprRenderer->fp16Supported() && (*PFP16 == 1 || (*PFP16 == 2 && (!isSRGB() || m_enabled10bit)));
++    return g_pHyprRenderer->fp16Supported() && (*PFP16 == 1 || (*PFP16 == 2 && (!isSRGB() || m_enabled10bit || *PBLEND != BLEND_SPACE_DEFAULT)));
+ }
+ 
+ PImageDescription CMonitor::workBufferImageDescription() {
+-    static const auto PFP16TF = CConfigValue<Hyprlang::INT>("render:fp16_sdr_tf");
++    static const auto PFP16TF    = CConfigValue<Hyprlang::INT>("render:fp16_sdr_tf");
++    static const auto PBLENDSPACE = CConfigValue<Hyprlang::INT>("render:blend_space");
+ 
+     if (!useFP16() && !m_imageDescription->value().icc.present)
+         return m_imageDescription;
+@@ -2709,6 +2711,16 @@ PImageDescription CMonitor::workBufferImageDescription() {
+ 
+     const auto& cached = m_cachedInternalDescription->value();
+ 
++    if (*PBLENDSPACE != BLEND_SPACE_DEFAULT && !value.icc.present) {
++        const float sdrMin = isHDRLikeTF && m_sdrMinLuminance >= 0 ? m_sdrMinLuminance : SDR_MIN_LUMINANCE;
++        const float sdrMax = isHDRLikeTF && m_sdrMaxLuminance > 0 ? sc<float>(m_sdrMaxLuminance) : SDR_MAX_LUMINANCE;
++        const auto  desc   = makeBlendSpaceDescription(sc<eBlendSpace>(*PBLENDSPACE), sdrMin, sdrMax, isHDRLikeTF ? value.luminances : SImageDescription::SPCLuminances{});
++
++        if (!(cached == desc))
++            m_cachedInternalDescription = CImageDescription::from(desc);
++        return m_cachedInternalDescription;
++    }
++
+     // HDR
+     if (isHDRLikeTF || *PFP16TF != 0) {
+         if (cached.transferFunction != LINEAR_IMAGE_DESCRIPTION->value().transferFunction || cached.luminances != value.luminances)
+diff --git a/src/output/MonitorResources.cpp b/src/output/MonitorResources.cpp
+index 4cc4d1b..d438d2e 100644
+--- a/src/output/MonitorResources.cpp
++++ b/src/output/MonitorResources.cpp
+@@ -156,6 +156,10 @@ SP<Render::ITexture> CMonitorResources::getMirrorTexture() {
+ }
+ 
+ NColorManagement::PImageDescription CMonitorResources::getMirrorTexImageDescription() {
++    static const auto PBLENDSPACE = CConfigValue<Config::INTEGER>("render:blend_space");
++    if (*PBLENDSPACE == BLEND_SPACE_LMS)
++        return CImageDescription::from(makeBlendSpaceDescription(BLEND_SPACE_LMS, SDR_MIN_LUMINANCE, SDR_MAX_LUMINANCE, SImageDescription::SPCLuminances{}));
++
+     const auto TF = m_imageDescription->value().transferFunction;
+     if (TF == CM_TRANSFER_FUNCTION_GAMMA22 || TF == CM_TRANSFER_FUNCTION_SRGB)
+         return m_imageDescription;
+diff --git a/src/render/OpenGL.cpp b/src/render/OpenGL.cpp
+index cb2801c..f17d373 100644
+--- a/src/render/OpenGL.cpp
++++ b/src/render/OpenGL.cpp
+@@ -75,6 +75,22 @@ CBox Render::GL::resolveBlurUV(const CBox& destinationBox, const Vector2D& textu
+     return {destinationBox.x / textureSize.x, destinationBox.y / textureSize.y, destinationBox.w / textureSize.x, destinationBox.h / textureSize.y};
+ }
+ 
++static CHyprColor toMirrorSpace(const CHyprColor& color) {
++    static const auto PBLENDSPACE = CConfigValue<Config::INTEGER>("render:blend_space");
++    if (*PBLENDSPACE != BLEND_SPACE_LMS)
++        return color;
++
++    static auto conversion = CPrimaries::from(NColorPrimaries::BT709)->convertMatrix(CPrimaries::from(NColorPrimaries::OKLAB_LMS));
++    const auto& m          = conversion.mat();
++
++    const auto  toLinear = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
++    const auto  encode   = [](double v) { return std::pow(std::max(v, 0.0), 1.0 / 2.2); };
++
++    const double r = toLinear(color.r), g = toLinear(color.g), b = toLinear(color.b);
++    return CHyprColor(encode(m[0][0] * r + m[0][1] * g + m[0][2] * b), encode(m[1][0] * r + m[1][1] * g + m[1][2] * b), encode(m[2][0] * r + m[2][1] * g + m[2][2] * b),
++                      color.a);
++}
++
+ static inline void loadGLProc(void* pProc, const char* name) {
+     void* proc = rc<void*>(eglGetProcAddress(name));
+     if (proc == nullptr) {
+@@ -1229,8 +1245,9 @@ void CHyprOpenGLImpl::renderRectWithDamageInternal(CRenderContext& ctx, const CB
+     // premultiply the color as well as we don't work with straight alpha
+     const auto premultiplied = CHyprColor(col.r * col.a, col.g * col.a, col.b * col.a, col.a);
+     const auto converted     = g_pHyprRenderer->getConvertedColor(ctx, premultiplied);
++    const auto mirror        = toMirrorSpace(col);
+     shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, converted.a);
+-    shader->setUniformFloat4(SHADER_COLOR_SRGB, premultiplied.r, premultiplied.g, premultiplied.b, premultiplied.a);
++    shader->setUniformFloat4(SHADER_COLOR_SRGB, mirror.r * col.a, mirror.g * col.a, mirror.b * col.a, col.a);
+ 
+     const auto TOPLEFT  = newBox.pos();
+     const auto FULLSIZE = newBox.size();
+@@ -1312,6 +1329,19 @@ void CHyprOpenGLImpl::passCMUniforms(WP<CShader> shader, const NColorManagement:
+         }
+         shader->setUniformMatrix3fv(SHADER_CONVERT_MATRIX, 1, false, primariesConversionCache[cacheKey]);
+ 
++        static const auto            PBLENDSPACE      = CConfigValue<Config::INTEGER>("render:blend_space");
++        const bool                   mirrorLMS        = *PBLENDSPACE == BLEND_SPACE_LMS;
++        auto                         mirrorConversion = targetImageDescription->getPrimaries()->convertMatrix(
++            CPrimaries::from(mirrorLMS ? NColorPrimaries::OKLAB_LMS : NColorPrimaries::BT709));
++        const auto&                  mirrorMat        = mirrorConversion.mat();
++        const std::array<GLfloat, 9> glMirrorMatrix = {
++            mirrorMat[0][0], mirrorMat[1][0], mirrorMat[2][0], //
++            mirrorMat[0][1], mirrorMat[1][1], mirrorMat[2][1], //
++            mirrorMat[0][2], mirrorMat[1][2], mirrorMat[2][2], //
++        };
++        shader->setUniformMatrix3fv(SHADER_MIRROR_CONVERT_MATRIX, 1, false, glMirrorMatrix);
++        shader->setUniformInt(SHADER_MIRROR_TF, mirrorLMS ? CM_TRANSFER_FUNCTION_GAMMA22 : CM_TRANSFER_FUNCTION_SRGB);
++
+         const auto mat = settings.dstPrimaries2XYZ;
+         // clang-format off
+         const std::array<GLfloat, 9> glTargetPrimariesXYZ = {
+@@ -2233,7 +2263,8 @@ void CHyprOpenGLImpl::renderRoundedShadow(CRenderContext& ctx, const CBox& box,
+ 
+     const auto converted = g_pHyprRenderer->getConvertedColor(ctx, color.stripA());
+     shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, color.a);
+-    shader->setUniformFloat4(SHADER_COLOR_SRGB, color.r, color.g, color.b, color.a);
++    const auto mirror = toMirrorSpace(color);
++    shader->setUniformFloat4(SHADER_COLOR_SRGB, mirror.r, mirror.g, mirror.b, color.a);
+ 
+     shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
+     shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
+@@ -2342,7 +2373,8 @@ void CHyprOpenGLImpl::renderInnerGlow(CRenderContext& ctx, const CBox& box, int
+ 
+     const auto converted = g_pHyprRenderer->getConvertedColor(ctx, color.stripA());
+     shader->setUniformFloat4(SHADER_COLOR, converted.r, converted.g, converted.b, color.a * a);
+-    shader->setUniformFloat4(SHADER_COLOR_SRGB, color.r, color.g, color.b, color.a * a);
++    const auto mirror = toMirrorSpace(color);
++    shader->setUniformFloat4(SHADER_COLOR_SRGB, mirror.r, mirror.g, mirror.b, color.a * a);
+ 
+     shader->setUniform4fv(SHADER_GRADIENT, grad1.m_colorsOkLabA.size() / 4, grad1.m_colorsOkLabA);
+     shader->setUniformInt(SHADER_GRADIENT_LENGTH, grad1.m_colorsOkLabA.size() / 4);
+diff --git a/src/render/Renderer.cpp b/src/render/Renderer.cpp
+index a748a54..6928ed8 100644
+--- a/src/render/Renderer.cpp
++++ b/src/render/Renderer.cpp
+@@ -2120,18 +2120,23 @@ void IHyprRenderer::preBlurForCurrentMonitor(CRenderContext& ctx, const CRegion&
+ 
+ static bool isSDR2HDR(CRenderContext& ctx, const NColorManagement::SImageDescription& imageDescription, const NColorManagement::SImageDescription& targetImageDescription) {
+     // might be too strict
+-    return (imageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_SRGB ||
+-            imageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22) &&
++    return !imageDescription.hasTFRangeOverride &&
++        (imageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_SRGB ||
++         imageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22) &&
+         (targetImageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ ||
+          targetImageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_HLG ||
+          (targetImageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_EXT_LINEAR &&
+-          ctx.m_data.pMonitor->m_imageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ));
++          ctx.m_data.pMonitor->m_imageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ) ||
++         (targetImageDescription.hasTFRangeOverride &&
++          (ctx.m_data.pMonitor->m_imageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ ||
++           ctx.m_data.pMonitor->m_imageDescription->value().transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_HLG)));
+ }
+ 
+ static bool isHDR2SDR(const NColorManagement::SImageDescription& imageDescription, const NColorManagement::SImageDescription& targetImageDescription) {
+     // might be too strict
+     return (imageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_ST2084_PQ ||
+             imageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_HLG) &&
++        !targetImageDescription.hasTFRangeOverride &&
+         (targetImageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_SRGB ||
+          targetImageDescription.transferFunction == NColorManagement::CM_TRANSFER_FUNCTION_GAMMA22);
+ }
+@@ -2158,7 +2163,7 @@ SCMSettings IHyprRenderer::getCMSettings(CRenderContext& ctx, const NColorManage
+ 
+     const int                           tonemapMode = shouldUseSurface && ctx.m_data.currentWindow ? ctx.m_data.currentWindow->m_ruleApplicator->tonemap().valueOr(1) : 1;
+ 
+-    if (shouldUseSurface && ctx.m_data.surface.valid() &&
++    if (shouldUseSurface && ctx.m_data.surface.valid() && !imageDescription->value().hasTFRangeOverride &&
+         (imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_GAMMA22 || imageDescription->value().transferFunction == CM_TRANSFER_FUNCTION_SRGB)) {
+         if (ctx.m_data.surface->m_colorManagement.valid()) {
+             if (sdrEOTF == NTransferFunction::TF_FORCED_GAMMA22 && imageDescription->value().transferFunction == NColorManagement::eTransferFunction::CM_TRANSFER_FUNCTION_SRGB)
+diff --git a/src/render/Shader.cpp b/src/render/Shader.cpp
+index 5a49d13..e41abef 100644
+--- a/src/render/Shader.cpp
++++ b/src/render/Shader.cpp
+@@ -141,6 +141,8 @@ void CShader::getUniformLocations() {
+     m_uniformLocations[SHADER_SDR_SATURATION]       = getUniform("sdrSaturation");
+     m_uniformLocations[SHADER_SDR_BRIGHTNESS]       = getUniform("sdrBrightnessMultiplier");
+     m_uniformLocations[SHADER_CONVERT_MATRIX]       = getUniform("convertMatrix");
++    m_uniformLocations[SHADER_MIRROR_CONVERT_MATRIX] = getUniform("mirrorConvertMatrix");
++    m_uniformLocations[SHADER_MIRROR_TF]             = getUniform("mirrorTF");
+     m_uniformLocations[SHADER_LUT_3D]               = getUniform("iccLut3D");
+     m_uniformLocations[SHADER_LUT_SIZE]             = getUniform("iccLutSize");
+     m_uniformLocations[SHADER_TONEMAP_MODE]         = getUniform("tonemapMode");
+diff --git a/src/render/Shader.hpp b/src/render/Shader.hpp
+index 1d8feb9..aed953d 100644
+--- a/src/render/Shader.hpp
++++ b/src/render/Shader.hpp
+@@ -20,6 +20,8 @@ enum eShaderUniform : uint8_t {
+     SHADER_SDR_SATURATION,
+     SHADER_SDR_BRIGHTNESS,
+     SHADER_CONVERT_MATRIX,
++    SHADER_MIRROR_CONVERT_MATRIX,
++    SHADER_MIRROR_TF,
+     SHADER_TEX,
+     SHADER_ALPHA,
+     SHADER_POS_ATTRIB,
+diff --git a/src/render/shaders/glsl/cm_helpers.glsl b/src/render/shaders/glsl/cm_helpers.glsl
+index 41c24f0..aa1cc0b 100644
+--- a/src/render/shaders/glsl/cm_helpers.glsl
++++ b/src/render/shaders/glsl/cm_helpers.glsl
+@@ -8,6 +8,11 @@
+ #include "defines.h"
+ #include "constants.h"
+ 
++#if USE_MIRROR
++uniform mat3 mirrorConvertMatrix;
++uniform int  mirrorTF;
++#endif
++
+ #if USE_SDR_MOD
+ vec4 saturate(vec4 color, mat3 primaries, float saturation) {
+     if (saturation == 1.0)
+@@ -251,7 +256,7 @@ vec4
+ 
+ #if USE_MIRROR
+     // TODO HDR -> SDR tonemap
+-    vec4 mirrorColor = fromLinearNit(pixColor, CM_TRANSFER_FUNCTION_SRGB,
++    vec4 mirrorColor = fromLinearNit(vec4(mirrorConvertMatrix * pixColor.rgb, pixColor.a), mirrorTF,
+                                      srcTF == CM_TRANSFER_FUNCTION_GAMMA22 || srcTF == CM_TRANSFER_FUNCTION_SRGB ? srcTFRange : vec2(SDR_MIN_LUMINANCE, SDR_MAX_LUMINANCE));
+ #endif
+     pixColor = fromLinearNit(pixColor, dstTF, dstTFRange);

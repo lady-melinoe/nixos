@@ -11,6 +11,14 @@
     withUWSM = true;
   };
 
+  nixpkgs.overlays = [
+    (_: prev: {
+      hyprland = prev.hyprland.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./hyprland/blend-space.patch ];
+      });
+    })
+  ];
+
   systemd.services."getty@tty1".enable = false;
   systemd.services."autovt@tty1".enable = false;
 
