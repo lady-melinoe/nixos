@@ -117,16 +117,6 @@ let
           description = "Node this VM's outbound traffic leaves the mesh through.";
         };
         hostAccess = melinoeLib.mkAccessRuleOption "Ports and protocols this VM may reach on any node itself.";
-        outboundDropIP = mkOption {
-          type = types.listOf types.str;
-          default = [ ];
-          description = "Addresses and CIDRs this VM may not reach.";
-        };
-        outboundAllowOnlyIP = mkOption {
-          type = types.listOf types.str;
-          default = [ ];
-          description = "If non-empty, the only addresses and CIDRs this VM may reach.";
-        };
       };
     };
 

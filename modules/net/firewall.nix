@@ -95,26 +95,14 @@ let
         ++ accessRules { saddr = cluster.networks.nodes; } cfg.nodePorts
         ++ lib.concatMap (vm: accessRules { saddr = vm.source; } vm.hostAccess) vms
       ))
-      (chain "FORWARD" (
-        [
-          "type filter hook forward priority filter; policy accept;"
-          "ct state invalid drop"
-          "iifname ${quote net.meshInterface} tcp flags syn tcp option maxseg size set rt mtu"
-        ]
-        ++ lib.concatMap (vm: map (ip: "ip saddr ${vm.source} ip daddr ${ip} drop") vm.outboundDropIP) vms
-        ++ lib.concatMap (
-          vm:
-          lib.optionals (vm.outboundAllowOnlyIP != [ ]) (
-            map (ip: "ip saddr ${vm.source} ip daddr ${ip} accept") vm.outboundAllowOnlyIP
-            ++ [ "ip saddr ${vm.source} drop" ]
-          )
-        ) vms
-        ++ [
-          "ct state { established, related } accept"
-          "icmp type { echo-request, echo-reply } accept"
-          "icmpv6 type { echo-request, nd-neighbor-solicit } accept"
-        ]
-      ))
+      (chain "FORWARD" [
+        "type filter hook forward priority filter; policy accept;"
+        "ct state invalid drop"
+        "iifname ${quote net.meshInterface} tcp flags syn tcp option maxseg size set rt mtu"
+        "ct state { established, related } accept"
+        "icmp type { echo-request, echo-reply } accept"
+        "icmpv6 type { echo-request, nd-neighbor-solicit } accept"
+      ])
       (chain "OUTPUT" [ "type filter hook output priority filter; policy accept;" ])
     ])
 
