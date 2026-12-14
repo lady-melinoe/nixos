@@ -1,0 +1,17 @@
+.{
+    .name = .mel_shell_rewrite,
+    .version = "0.0.1",
+    .dependencies = .{
+        .vulkan = .{
+            .url = "https://github.com/Snektron/vulkan-zig/archive/6727ebe2c764eb621a2b56c460b4acded72e76fd.tar.gz",
+            .hash = "vulkan-0.0.0-r7Ytx_KJAwA4dG8cx7pUBhfdqz80XWCV7xsCFHCA1upR",
+        },
+        .wayland = .{
+            .url = "https://codeberg.org/ifreund/zig-wayland/archive/ac0875ba82c01a04607a1fc9704927ca79dff3b1.tar.gz",
+            .hash = "wayland-0.8.0-dev-lQa1kuf8AQCeoam8G-XPyaIYvIOk3_wgsspwi4nT_L5q",
+        },
+    },
+    .minimum_zig_version = "0.17.1",
+    .paths = .{""},
+    .fingerprint = 0xf0165317f1883415,
+}

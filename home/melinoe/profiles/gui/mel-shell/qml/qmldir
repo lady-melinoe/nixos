@@ -1,3 +1,0 @@
-module Bar
-singleton Colors 1.0 Colors.qml
-singleton Osk 1.0 Osk.qml
