@@ -587,6 +587,7 @@ fn onDown(ctx: *anyopaque, id: i32, wl_surface: *wayland.client.wl.Surface, pos:
 fn onUp(ctx: *anyopaque, id: i32) void {
     const locker: *Locker = @ptrCast(@alignCast(ctx));
     if (locker.repeat_id == id) locker.stopRepeat();
+    if (locker.phase != .locked and locker.phase != .closing and locker.phase != .flashing) return;
     if (!locker.osk.release(id)) return;
     if (locker.board) |*b| b.version +%= 1;
     locker.kick();
@@ -691,6 +692,9 @@ fn prevCodepoint(s: []const u8) usize {
 
 fn onCaps(ctx: *anyopaque, on: bool) void {
     const locker: *Locker = @ptrCast(@alignCast(ctx));
+    if (locker.osk.followCaps(on)) if (locker.board) |*board| {
+        board.version +%= 1;
+    };
     locker.caps_on = on;
     locker.caps.to(Surface.monotonicNs(), if (on) 1 else 0, 350, .in_out_quad);
     locker.kick();

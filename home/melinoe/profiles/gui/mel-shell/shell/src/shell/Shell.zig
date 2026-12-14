@@ -10,6 +10,7 @@ const Logind = @import("Logind.zig");
 const Service = @import("Service.zig");
 const Mpris = @import("Mpris.zig");
 const Bar = @import("../bar/Bar.zig");
+const Tray = @import("../bar/Tray.zig");
 const Osk = @import("../osk/Osk.zig");
 const VirtualKeyboard = @import("../wl/VirtualKeyboard.zig");
 const hyprland = @import("../compositor/hyprland.zig");
@@ -36,6 +37,7 @@ system_bus: ?*Bus = null,
 logind: ?*Logind = null,
 service: ?*Service = null,
 bar: ?*Bar = null,
+tray: ?*Tray = null,
 osk: Osk = .{},
 sleep_pending: bool = false,
 signal_fd: i32 = -1,
@@ -108,7 +110,13 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
     shell.service = try Service.create(gpa, shell.user_bus.?, .{ .ctx = &shell, .lock = onServiceLock, .locked = serviceLocked, .keyboard = onServiceKeyboard });
     defer if (shell.service) |s| s.destroy();
 
-    shell.bar = Bar.create(gpa, &loop, client, &gfx, options.environ, locker.pointer_focus, &shell.osk, .{ .ctx = &shell, .lock = onBarLock }, shell.system_bus) catch |err| blk: {
+    shell.tray = Tray.create(gpa, shell.user_bus.?, options.environ) catch |err| blk: {
+        std.log.warn("tray unavailable: {t}", .{err});
+        break :blk null;
+    };
+    defer if (shell.tray) |t| t.destroy();
+
+    shell.bar = Bar.create(gpa, &loop, client, &gfx, options.environ, locker.pointer_focus, &shell.osk, .{ .ctx = &shell, .lock = onBarLock }, shell.system_bus, shell.tray) catch |err| blk: {
         std.log.err("bar unavailable: {t}", .{err});
         break :blk null;
     };

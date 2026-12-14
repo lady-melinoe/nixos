@@ -1,5 +1,6 @@
 const std = @import("std");
 const VirtualKeyboard = @import("../wl/VirtualKeyboard.zig");
+const Status = @import("../lock/Status.zig");
 
 const Osk = @This();
 
@@ -64,6 +65,8 @@ keyboard: ?*VirtualKeyboard = null,
 open: bool = false,
 page: u1 = 0,
 caps: bool = false,
+physical_caps: bool = false,
+caps_led: ?u8 = null,
 latched: std.EnumSet(Mod) = .empty,
 held: [8]?Hold = @splat(null),
 
@@ -137,6 +140,32 @@ fn consumeLatched(osk: *Osk) void {
         else => {},
     };
     osk.latched = keep;
+}
+
+pub fn followCaps(osk: *Osk, on: bool) bool {
+    if (on == osk.physical_caps) return false;
+    osk.physical_caps = on;
+    if (osk.caps == on) return false;
+    osk.toggleCaps();
+    return true;
+}
+
+fn readLed(index: u8) ?bool {
+    var path: [64]u8 = undefined;
+    const led = std.fmt.bufPrintSentinel(&path, "/sys/class/leds/input{d}::capslock/brightness", .{index}, 0) catch return null;
+    var buf: [8]u8 = undefined;
+    const data = Status.readSmall(led, &buf) orelse return null;
+    return data.len > 0 and data[0] != '0';
+}
+
+pub fn followCapsLed(osk: *Osk) bool {
+    if (osk.caps_led) |index| if (readLed(index)) |on| return osk.followCaps(on);
+    var index: u8 = 0;
+    while (index < 64) : (index += 1) if (readLed(index)) |on| {
+        osk.caps_led = index;
+        return osk.followCaps(on);
+    };
+    return false;
 }
 
 pub fn press(osk: *Osk, id: i32, key: *const Key) void {

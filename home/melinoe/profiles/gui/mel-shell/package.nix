@@ -19,6 +19,8 @@
   libxkbcommon,
   fontconfig,
   libpulseaudio,
+  cairo,
+  librsvg,
   makeWrapper,
   optimize ? "ReleaseSafe",
 }:
@@ -76,6 +78,8 @@ stdenv.mkDerivation {
     libxkbcommon
     fontconfig
     libpulseaudio
+    cairo
+    librsvg
   ];
 
   env = {

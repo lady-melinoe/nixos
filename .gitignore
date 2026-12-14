@@ -1,6 +1,7 @@
 keys
 .ssh-host-ca-work
 *.patch
+*.save
 !nodes/morrigan/**/*.patch
 *.txt
 *.md

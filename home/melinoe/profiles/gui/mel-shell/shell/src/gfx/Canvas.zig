@@ -1,5 +1,6 @@
 const std = @import("std");
 const Fonts = @import("../text/Fonts.zig");
+const Icons = @import("../bar/Icons.zig");
 
 const Canvas = @This();
 
@@ -28,6 +29,14 @@ pub fn fillRect(canvas: Canvas, x0: f32, y0: f32, w: f32, h: f32, color: Rgb) vo
     }
 }
 
+pub fn clearRect(canvas: Canvas, x0: f32, y0: f32, w: f32, h: f32) void {
+    const a = canvas.edge(x0, canvas.width);
+    const b = canvas.edge(x0 + w, canvas.width);
+    for (canvas.edge(y0, canvas.height)..canvas.edge(y0 + h, canvas.height)) |y| {
+        if (a < b) @memset(canvas.pixels[(y * canvas.width + a) * 4 .. (y * canvas.width + b) * 4], 0);
+    }
+}
+
 pub fn roundRect(canvas: Canvas, x0: f32, y0: f32, w: f32, h: f32, radius: f32, color: Rgb) void {
     const l = x0 * canvas.scale;
     const t = y0 * canvas.scale;
@@ -48,6 +57,30 @@ pub fn roundRect(canvas: Canvas, x0: f32, y0: f32, w: f32, h: f32, radius: f32, 
             canvas.blend(x, y, color, @intFromFloat(cover * 255));
             }
         }
+    };
+}
+
+pub fn image(canvas: Canvas, x0: f32, y0: f32, w: f32, h: f32, src: Icons.Image) void {
+    const left: i64 = @intFromFloat(@round(x0 * canvas.scale));
+    const top: i64 = @intFromFloat(@round(y0 * canvas.scale));
+    const dw: usize = @intFromFloat(@round(w * canvas.scale));
+    const dh: usize = @intFromFloat(@round(h * canvas.scale));
+    for (0..dh) |row| for (0..dw) |col| {
+        const x = left + @as(i64, @intCast(col));
+        const y = top + @as(i64, @intCast(row));
+        if (x < 0 or y < 0 or x >= canvas.width or y >= canvas.height) continue;
+        const sx0 = col * src.width / dw;
+        const sy0 = row * src.height / dh;
+        const sx1 = @max(sx0 + 1, (col + 1) * src.width / dw);
+        const sy1 = @max(sy0 + 1, (row + 1) * src.height / dh);
+        var sum: [4]u32 = @splat(0);
+        for (sy0..sy1) |sy| for (sx0..sx1) |sx| {
+            for (&sum, src.pixels[(sy * src.width + sx) * 4 ..][0..4]) |*total, v| total.* += v;
+        };
+        const n: u32 = @intCast((sx1 - sx0) * (sy1 - sy0));
+        const alpha = sum[3] / n;
+        const dst = canvas.pixels[(@as(usize, @intCast(y)) * canvas.width + @as(usize, @intCast(x))) * 4 ..][0..3];
+        for (dst, sum[0..3]) |*d, total| d.* = @intCast(@min(255, total / n + (@as(u32, d.*) * (255 - alpha) + 127) / 255));
     };
 }
 

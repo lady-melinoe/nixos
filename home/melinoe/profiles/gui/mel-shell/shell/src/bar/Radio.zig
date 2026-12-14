@@ -15,9 +15,24 @@ pub const Network = struct {
 pub const Bluetooth = struct {
     known: bool = false,
     powered: bool = false,
+    adapter: Device = .{},
+    devices: [6]Device = @splat(.{}),
+    device_count: usize = 0,
+};
+
+pub const Device = struct {
     name: [64]u8 = @splat(0),
     name_len: usize = 0,
+    address: [17]u8 = @splat(0),
+    address_len: usize = 0,
     battery: ?u8 = null,
+
+    fn from(object: Object) Device {
+        var device: Device = .{ .battery = object.battery };
+        copy(&device.name, &device.name_len, object.name);
+        copy(&device.address, &device.address_len, object.address);
+        return device;
+    }
 };
 
 const Object = struct {
@@ -25,6 +40,7 @@ const Object = struct {
     connected: bool = false,
     powered: ?bool = null,
     name: []const u8 = "",
+    address: []const u8 = "",
     station_network: []const u8 = "",
     station_state: []const u8 = "",
     is_station: bool = false,
@@ -61,7 +77,7 @@ fn readProperty(m: *c.sd_bus_message, iface: []const u8, key: []const u8, object
     const eql = std.mem.eql;
     const station = eql(u8, iface, "net.connman.iwd.Station");
     const wanted = eql(u8, key, "Connected") or eql(u8, key, "Powered") or eql(u8, key, "Name") or
-        eql(u8, key, "Alias") or eql(u8, key, "State") or eql(u8, key, "ConnectedNetwork") or eql(u8, key, "Percentage");
+        eql(u8, key, "Alias") or eql(u8, key, "State") or eql(u8, key, "ConnectedNetwork") or eql(u8, key, "Percentage") or eql(u8, key, "Address");
     if (!wanted or signature.len != 1 or !enter(m, 'v', contents)) {
         _ = c.sd_bus_message_skip(m, "v");
         return;
@@ -77,6 +93,7 @@ fn readProperty(m: *c.sd_bus_message, iface: []const u8, key: []const u8, object
         's', 'o' => {
             const v = str(m, signature[0]);
             if (eql(u8, key, "Alias") or (eql(u8, key, "Name") and eql(u8, iface, "net.connman.iwd.Network"))) object.name = v;
+            if (eql(u8, key, "Address")) object.address = v;
             if (station and eql(u8, key, "State")) object.station_state = v;
             if (station and eql(u8, key, "ConnectedNetwork")) object.station_network = v;
         },
@@ -129,10 +146,11 @@ pub fn readBluetooth(bus: *Bus) Bluetooth {
         if (object.powered) |p| {
             out.known = true;
             out.powered = out.powered or p;
+            if (out.adapter.address_len == 0) out.adapter = .from(object);
         }
-        if (object.is_device and object.connected and out.name_len == 0) {
-            copy(&out.name, &out.name_len, object.name);
-            out.battery = object.battery;
+        if (object.is_device and object.connected and out.device_count < out.devices.len) {
+            out.devices[out.device_count] = .from(object);
+            out.device_count += 1;
         }
     }
     return out;

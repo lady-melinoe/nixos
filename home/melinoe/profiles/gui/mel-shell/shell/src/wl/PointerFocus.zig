@@ -15,6 +15,7 @@ pub const TapListener = struct {
     moved: ?*const fn (ctx: *anyopaque) void = null,
     down: ?*const fn (ctx: *anyopaque, id: i32, surface: *wl.Surface, pos: [2]f64) void = null,
     up: ?*const fn (ctx: *anyopaque, id: i32) void = null,
+    alt: ?*const fn (ctx: *anyopaque, surface: *wl.Surface, pos: [2]f64, button: u32) void = null,
     scroll: ?*const fn (ctx: *anyopaque, surface: *wl.Surface, pos: [2]f64, amount: f64) void = null,
 };
 
@@ -247,7 +248,11 @@ fn pointerListener(_: *wl.Pointer, event: wl.Pointer.Event, pf: *PointerFocus) v
             const surface = pf.focus orelse return;
             for (pf.tap_listeners[0..pf.tap_listener_count]) |l| if (l.scroll) |f| f(l.ctx, surface, .{ pf.x, pf.y }, a.value.toDouble());
         },
-        .button => |b| if (b.button == 0x110) {
+        .button => |b| if (b.button == 0x111 or b.button == 0x112) {
+            if (b.state != .released) return;
+            const surface = pf.focus orelse return;
+            for (pf.tap_listeners[0..pf.tap_listener_count]) |l| if (l.alt) |f| f(l.ctx, surface, .{ pf.x, pf.y }, b.button);
+        } else if (b.button == 0x110) {
             if (b.state == .pressed) {
                 const surface = pf.focus orelse return;
                 pf.button_press = .{ .surface = surface, .start = .{ pf.x, pf.y }, .now = .{ pf.x, pf.y } };

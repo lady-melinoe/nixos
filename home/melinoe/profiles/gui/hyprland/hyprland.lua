@@ -22,11 +22,11 @@ require("hyprland-de-setup")
 require("hyprland-binds")
 
 hl.window_rule({
-    match   = { class = "^(Firefox)$" },
+    match   = { class = "^(Librewolf)$" },
     opacity = "1 override 0.9 override 1.0 override",
 })
 hl.window_rule({
-    match = { class = "^(Firefox)$", title = "^$" },
+    match = { class = "^(Librewolf)$", title = "^$" },
     float = true,
 })
 hl.window_rule({

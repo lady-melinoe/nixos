@@ -27,6 +27,8 @@
           libxkbcommon
           fontconfig
           libpulseaudio
+          cairo
+          librsvg
         ];
         VK_LAYER_PATH = "${pkgs.vulkan-validation-layers}/share/vulkan/explicit_layer.d";
         WLR_PROTOCOLS = "${pkgs.wlr-protocols}/share/wlr-protocols";

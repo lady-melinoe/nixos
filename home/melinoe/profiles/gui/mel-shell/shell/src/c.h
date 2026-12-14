@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <time.h>
 #include <pulse/pulseaudio.h>
+#include <cairo.h>
+#include <ifaddrs.h>
+#include <netdb.h>
 #include <systemd/sd-bus.h>
 #include <systemd/sd-login.h>
 #include <fcntl.h>

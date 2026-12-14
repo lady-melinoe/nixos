@@ -21,6 +21,8 @@ const Canvas = @import("../gfx/Canvas.zig");
 const Audio = @import("Audio.zig");
 const Backlight = @import("Backlight.zig");
 const Radio = @import("Radio.zig");
+const Tray = @import("Tray.zig");
+const Popup = @import("Popup.zig");
 const Bus = @import("../dbus/Bus.zig");
 
 const wl = wayland.client.wl;
@@ -31,6 +33,7 @@ const height = 36;
 const full_height = height + Osk.height;
 const slide_ms = 220;
 const scroll_per_step = 7.5;
+const scroll_notch = 15;
 const backlight_step = 2;
 
 const font_size = 13;
@@ -39,39 +42,29 @@ const spacing = 4;
 const title_margin = 27;
 const idle_title = "Trans Lives Matter <3";
 const menu_width = 100;
-const item_height = 20;
+const tray_menu_width = 140;
+const max_popup_height = 700;
+const icon_size = 18;
+const icon_gap = 7;
+const tip_delay_ms = 500;
+const hold_ms = 500;
+const caps_poll_ms = 250;
 
 const Action = enum { suspend_, hibernate, shutdown, reboot, logout, lock };
-const Row = union(enum) { item: struct { label: []const u8, action: Action }, separator };
-const rows = [_]Row{
-    .{ .item = .{ .label = "Suspend", .action = .suspend_ } },
-    .{ .item = .{ .label = "Hibernate", .action = .hibernate } },
-    .{ .item = .{ .label = "Shutdown", .action = .shutdown } },
-    .separator,
-    .{ .item = .{ .label = "Reboot", .action = .reboot } },
-    .separator,
-    .{ .item = .{ .label = "Log Out", .action = .logout } },
-    .separator,
-    .{ .item = .{ .label = "Lock", .action = .lock } },
-};
-const menu_height = height: {
-    var total: u32 = 0;
-    for (rows) |row| total += rowHeight(row);
-    break :height total;
+const power_rows = [_]Popup.Row{
+    powerRow("Suspend", .suspend_),
+    powerRow("Hibernate", .hibernate),
+    powerRow("Shutdown", .shutdown),
+    .{ .kind = .separator },
+    powerRow("Reboot", .reboot),
+    .{ .kind = .separator },
+    powerRow("Log Out", .logout),
+    .{ .kind = .separator },
+    powerRow("Lock", .lock),
 };
 
-fn rowHeight(row: Row) u32 {
-    return if (row == .separator) 1 else item_height;
-}
-
-fn rowAt(y: f64) ?usize {
-    var top: f64 = 0;
-    for (rows, 0..) |row, i| {
-        const bottom = top + @as(f64, @floatFromInt(rowHeight(row)));
-        if (y >= top and y < bottom) return if (row == .item) i else null;
-        top = bottom;
-    }
-    return null;
+fn powerRow(label: []const u8, action: Action) Popup.Row {
+    return .{ .label = label, .id = @intFromEnum(action) };
 }
 
 pub const Actions = struct {
@@ -89,8 +82,12 @@ const pale_violet: Rgb = .{ 0xC6, 0x8A, 0xFF };
 const teal: Rgb = .{ 0x52, 0xFF, 0xBD };
 const fuchsia: Rgb = .{ 0xFF, 0x4A, 0xD9 };
 
-const Module = enum { keyboard, network, bluetooth, audio, backlight, temperature, cpu, battery, clock, power, title };
+const Module = enum { tray, keyboard, network, bluetooth, audio, backlight, temperature, cpu, battery, clock, power, title };
 const module_count = @typeInfo(Module).@"enum".field_names.len;
+
+const Target = union(enum) { network, bluetooth, tray: u32 };
+
+const TrayHit = struct { serial: u32, x0: f32, x1: f32 };
 
 const Push = extern struct {
     rect: [4]f32,
@@ -113,16 +110,24 @@ gfx: *const Context,
 environ: *const std.process.Environ.Map,
 actions: Actions,
 pointer_focus: ?*PointerFocus,
-menu: ?*Surface = null,
+popup: ?Popup = null,
+tray: ?*Tray = null,
+tray_hits: [24]TrayHit = undefined,
+tray_count: usize = 0,
+pending_menu: ?u32 = null,
+tip_target: ?Target = null,
+tip_timer: Loop.Timer = undefined,
+hold_timer: Loop.Timer = undefined,
+caps_timer: Loop.Timer = undefined,
+holding: ?u32 = null,
+held: bool = false,
+focused: u64 = 0,
 audio: ?*Audio = null,
 backlight: Backlight = .{},
 system_bus: ?*Bus = null,
 network: Radio.Network = .{},
 bluetooth: Radio.Bluetooth = .{},
 scroll: f64 = 0,
-menu_texture: ?Texture = null,
-menu_dirty: bool = true,
-menu_hover: ?usize = null,
 close_timer: Loop.Timer = undefined,
 fonts: Fonts,
 key_fonts: Fonts,
@@ -146,6 +151,8 @@ clock_len: usize = 0,
 show_date: bool = false,
 battery: ?Battery = null,
 show_time: bool = false,
+show_ip: bool = false,
+bt_index: usize = 0,
 cpu_percent: u32 = 0,
 cpu_idle: u64 = 0,
 cpu_total: u64 = 0,
@@ -161,7 +168,7 @@ class_len: usize = 0,
 title: [1024]u8 = undefined,
 title_len: usize = 0,
 
-pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const Context, environ: *const std.process.Environ.Map, pointer_focus: ?*PointerFocus, osk: *Osk, actions: Actions, system_bus: ?*Bus) !*Bar {
+pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const Context, environ: *const std.process.Environ.Map, pointer_focus: ?*PointerFocus, osk: *Osk, actions: Actions, system_bus: ?*Bus, tray: ?*Tray) !*Bar {
     const bar = try gpa.create(Bar);
     errdefer gpa.destroy(bar);
 
@@ -201,7 +208,12 @@ pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const 
     try bar.timer.init(loop, onTick);
     try bar.blink_timer.init(loop, onBlink);
     try bar.close_timer.init(loop, onCloseTimer);
+    try bar.tip_timer.init(loop, onTipTimer);
+    try bar.hold_timer.init(loop, onHoldTimer);
+    try bar.caps_timer.init(loop, onCapsTimer);
     bar.system_bus = system_bus;
+    bar.tray = tray;
+    if (tray) |t| t.listener = .{ .ctx = bar, .changed = onTrayChanged, .menu = onTrayMenu };
     bar.backlight.init(loop, .{ .ctx = bar, .changed = onSensor });
     bar.audio = Audio.create(gpa, loop, .{ .ctx = bar, .changed = onSensor }) catch |err| blk: {
         std.log.warn("bar: no audio: {t}", .{err});
@@ -210,13 +222,17 @@ pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const 
     bar.refresh();
     bar.timer.arm(std.time.ns_per_s, std.time.ns_per_s);
     bar.connectEvents() catch |err| std.log.warn("bar: no hyprland events: {t}", .{err});
-    if (pointer_focus) |pf| pf.addTapListener(.{ .ctx = bar, .pressed = onPress, .released = onRelease, .moved = onMoved, .down = onDown, .up = onUp, .scroll = onScroll });
+    if (pointer_focus) |pf| pf.addTapListener(.{ .ctx = bar, .pressed = onPress, .released = onRelease, .moved = onMoved, .down = onDown, .up = onUp, .alt = onAlt, .scroll = onScroll });
     if (client.outputs.items.len > 0) bar.open(client.outputs.items[0]);
     return bar;
 }
 
 pub fn destroy(bar: *Bar) void {
-    bar.closeMenu();
+    bar.closePopup();
+    if (bar.tray) |t| t.listener = null;
+    bar.tip_timer.deinit(bar.loop);
+    bar.hold_timer.deinit(bar.loop);
+    bar.caps_timer.deinit(bar.loop);
     bar.close_timer.deinit(bar.loop);
     bar.key_fonts.clearCache(bar.gpa);
     if (bar.audio) |a| a.destroy();
@@ -258,7 +274,7 @@ pub fn outputAdded(bar: *Bar, output: *Client.Output) void {
 pub fn outputRemoved(bar: *Bar, output: *Client.Output) void {
     const s = bar.surface orelse return;
     if (s.output != output) return;
-    bar.closeMenu();
+    bar.closePopup();
     s.destroy();
     bar.surface = null;
     for (bar.client.outputs.items) |other| if (other != output) return bar.open(other);
@@ -271,6 +287,7 @@ fn zone(bar: *const Bar) i32 {
 pub fn toggleKeyboard(bar: *Bar) void {
     bar.osk.open = !bar.osk.open;
     if (!bar.osk.open) bar.osk.reset();
+    bar.watchCaps();
     bar.slide.to(Surface.monotonicNs(), if (bar.osk.open) 1 else 0, slide_ms, .out_cubic);
     if (bar.surface) |s| if (s.layer_surface) |ls| ls.setExclusiveZone(bar.zone());
     bar.invalidate();
@@ -278,8 +295,20 @@ pub fn toggleKeyboard(bar: *Bar) void {
 
 pub fn syncKeyboard(bar: *Bar) void {
     bar.slide.set(if (bar.osk.open) 1 else 0);
+    bar.watchCaps();
     if (bar.surface) |s| if (s.layer_surface) |ls| ls.setExclusiveZone(bar.zone());
     bar.invalidate();
+}
+
+fn watchCaps(bar: *Bar) void {
+    if (!bar.osk.open) return bar.caps_timer.disarm();
+    _ = bar.osk.followCapsLed();
+    bar.caps_timer.arm(caps_poll_ms * std.time.ns_per_ms, caps_poll_ms * std.time.ns_per_ms);
+}
+
+fn onCapsTimer(timer: *Loop.Timer) void {
+    const bar: *Bar = @fieldParentPtr("caps_timer", timer);
+    if (bar.osk.followCapsLed()) bar.invalidate();
 }
 
 fn offset(bar: *const Bar) f32 {
@@ -290,18 +319,304 @@ fn expanded(bar: *const Bar) bool {
     return bar.osk.open or bar.slide.value > 0;
 }
 
+fn iconAt(bar: *const Bar, x: f64) ?TrayHit {
+    for (bar.tray_hits[0..bar.tray_count]) |hit| if (x >= hit.x0 and x < hit.x1) return hit;
+    return null;
+}
+
+fn barPoint(bar: *const Bar, surface: *wl.Surface, pos: [2]f64) ?f64 {
+    const s = bar.surface orelse return null;
+    const y = pos[1] - bar.offset();
+    if (s.wl_surface != surface or y < 0 or y >= height) return null;
+    return pos[0];
+}
+
 fn onDown(ctx: *anyopaque, id: i32, surface: *wl.Surface, pos: [2]f64) void {
     const bar: *Bar = @ptrCast(@alignCast(ctx));
+    bar.held = false;
+    bar.stopTooltip();
+    if (bar.barPoint(surface, pos)) |x| {
+        if (bar.iconAt(x)) |hit| {
+            bar.holding = hit.serial;
+            bar.hold_timer.arm(hold_ms * std.time.ns_per_ms, 0);
+        }
+        return;
+    }
     const s = bar.surface orelse return;
     if (s.wl_surface != surface or !bar.osk.open) return;
     const key = bar.osk.keyAt(pos[0], pos[1] - bar.offset() - height, @floatFromInt(s.logical_width)) orelse return;
+    _ = bar.osk.followCapsLed();
     bar.osk.press(id, key);
     bar.invalidate();
 }
 
 fn onUp(ctx: *anyopaque, id: i32) void {
     const bar: *Bar = @ptrCast(@alignCast(ctx));
+    bar.holding = null;
+    bar.hold_timer.disarm();
     if (bar.osk.release(id)) bar.invalidate();
+}
+
+fn onHoldTimer(timer: *Loop.Timer) void {
+    const bar: *Bar = @fieldParentPtr("hold_timer", timer);
+    const serial = bar.holding orelse return;
+    const pf = bar.pointer_focus orelse return;
+    const press = pf.activePress() orelse return;
+    const x = bar.barPoint(press.surface, press.now) orelse return;
+    const hit = bar.iconAt(x) orelse return;
+    if (hit.serial != serial) return;
+    bar.held = true;
+    bar.trayMenu(serial);
+}
+
+fn onAlt(ctx: *anyopaque, surface: *wl.Surface, pos: [2]f64, button: u32) void {
+    const bar: *Bar = @ptrCast(@alignCast(ctx));
+    const x = bar.barPoint(surface, pos) orelse return;
+    const hit = bar.iconAt(x) orelse return;
+    bar.stopTooltip();
+    if (button == 0x111) return bar.trayMenu(hit.serial);
+    const tray = bar.tray orelse return;
+    const item = tray.find(hit.serial) orelse return;
+    tray.secondaryActivate(item, @intFromFloat(x), 0);
+}
+
+fn trayMenu(bar: *Bar, serial: u32) void {
+    const tray = bar.tray orelse return;
+    const item = tray.find(serial) orelse return;
+    const same = if (bar.popup) |p| p.kind == .tray and p.kind.tray == serial else false;
+    bar.closePopup();
+    if (same) return;
+    if (item.menu_path.len == 0) {
+        const hit = for (bar.tray_hits[0..bar.tray_count]) |h| {
+            if (h.serial == serial) break h;
+        } else return;
+        return tray.contextMenu(item, @intFromFloat(hit.x0), 0);
+    }
+    bar.pending_menu = serial;
+    tray.openMenu(item);
+}
+
+fn onTrayChanged(ctx: *anyopaque) void {
+    const bar: *Bar = @ptrCast(@alignCast(ctx));
+    if (bar.popup) |p| switch (p.kind) {
+        .tray => |serial| if (bar.tray.?.find(serial) == null) bar.closePopup(),
+        else => {},
+    };
+    bar.invalidate();
+}
+
+fn onTrayMenu(ctx: *anyopaque, serial: u32) void {
+    const bar: *Bar = @ptrCast(@alignCast(ctx));
+    if (bar.popup) |p| if (p.kind == .tray and p.kind.tray == serial) return bar.updatePopup();
+    if (bar.pending_menu != serial) return;
+    bar.pending_menu = null;
+    bar.openPopup(.{ .tray = serial });
+}
+
+fn popupAnchor(bar: *const Bar, kind: Popup.Kind) ?f32 {
+    switch (kind) {
+        .power => return null,
+        .tray => |serial| for (bar.tray_hits[0..bar.tray_count]) |hit| {
+            if (hit.serial == serial) return (hit.x0 + hit.x1) / 2;
+        },
+        .tooltip => if (bar.tip_target) |target| switch (target) {
+            .tray => |serial| return bar.popupAnchor(.{ .tray = serial }),
+            .network => return (bar.hits[@intFromEnum(Module.network)][0] + bar.hits[@intFromEnum(Module.network)][1]) / 2,
+            .bluetooth => return (bar.hits[@intFromEnum(Module.bluetooth)][0] + bar.hits[@intFromEnum(Module.bluetooth)][1]) / 2,
+        },
+    }
+    return null;
+}
+
+fn buildRows(bar: *Bar, popup: *Popup) !void {
+    _ = popup.arena.reset(.retain_capacity);
+    popup.rows = &.{};
+    popup.hover = null;
+    const arena = popup.arena.allocator();
+    var rows: std.ArrayList(Popup.Row) = .empty;
+    switch (popup.kind) {
+        .power => return {
+            popup.rows = &power_rows;
+        },
+        .tray => {
+            const entries = bar.tray.?.entries.items;
+            var depth: u8 = 0;
+            for (entries) |entry| depth = @max(depth, entry.depth);
+            while (true) : (depth -= 1) {
+                const start = rows.items.len;
+                for (entries) |entry| {
+                    if (entry.depth != depth) continue;
+                    if (entry.separator and (rows.items.len == start or rows.items[rows.items.len - 1].kind == .separator)) continue;
+                    try rows.append(arena, .{
+                        .label = try arena.dupe(u8, entry.label),
+                        .id = entry.id,
+                        .kind = if (entry.separator) .separator else .item,
+                        .enabled = entry.enabled,
+                        .mark = if (entry.submenu) (if (entry.expanded) .opened else .closed) else switch (entry.toggle) {
+                            .none => .none,
+                            .off => .unchecked,
+                            .on => .checked,
+                        },
+                    });
+                }
+                if (rows.items.len > start and rows.items[rows.items.len - 1].kind == .separator) _ = rows.pop();
+                if (depth == 0) break;
+                if (rows.items.len > start) try rows.append(arena, .{ .kind = .gap });
+            }
+        },
+        .tooltip => switch (bar.tip_target orelse return) {
+            .network => try bar.networkTip(arena, &rows),
+            .bluetooth => try bar.bluetoothTip(arena, &rows),
+            .tray => |serial| if (bar.tray.?.find(serial)) |item| {
+                const title = if (item.tip_title.len > 0) item.tip_title else item.title;
+                try textRows(arena, &rows, title);
+                try textRows(arena, &rows, item.tip_body);
+            },
+        },
+    }
+    popup.rows = rows.items;
+}
+
+fn textRows(arena: std.mem.Allocator, rows: *std.ArrayList(Popup.Row), text: []const u8) !void {
+    var plain: std.ArrayList(u8) = .empty;
+    var tag = false;
+    for (text) |byte| {
+        if (byte == '<') tag = true else if (byte == '>' and tag) tag = false else if (!tag) try plain.append(arena, byte);
+    }
+    var lines = std.mem.tokenizeScalar(u8, plain.items, '\n');
+    while (lines.next()) |line| {
+        if (rows.items.len >= 16) return;
+        try rows.append(arena, .{ .kind = .text, .label = utf8Prefix(line, 200) });
+    }
+}
+
+fn networkTip(bar: *Bar, arena: std.mem.Allocator, rows: *std.ArrayList(Popup.Row)) !void {
+    var list: [*c]c.struct_ifaddrs = null;
+    if (c.getifaddrs(&list) != 0) return textRows(arena, rows, "Network Status");
+    defer c.freeifaddrs(list);
+    var names: [8][]const u8 = undefined;
+    var count: usize = 0;
+    var it = list;
+    while (it != null) : (it = it.*.ifa_next) {
+        const name = std.mem.span(it.*.ifa_name);
+        if (std.mem.eql(u8, name, "lo") or it.*.ifa_addr == null or count == names.len) continue;
+        for (names[0..count]) |seen| {
+            if (std.mem.eql(u8, seen, name)) break;
+        } else {
+            names[count] = name;
+            count += 1;
+        }
+    }
+    for (names[0..count]) |name| {
+        var v4: std.ArrayList(u8) = .empty;
+        var v6: std.ArrayList(u8) = .empty;
+        it = list;
+        while (it != null) : (it = it.*.ifa_next) {
+            const addr = it.*.ifa_addr;
+            if (addr == null or !std.mem.eql(u8, std.mem.span(it.*.ifa_name), name)) continue;
+            const family = addr.*.sa_family;
+            if (family != linux.AF.INET and family != linux.AF.INET6) continue;
+            var host: [64]u8 = undefined;
+            const len: u32 = if (family == linux.AF.INET) 16 else 28;
+            if (c.getnameinfo(addr, len, &host, host.len, null, 0, c.NI_NUMERICHOST) != 0) continue;
+            const text = std.mem.sliceTo(&host, 0);
+            if (std.mem.startsWith(u8, text, "fe80") or std.mem.startsWith(u8, text, "169.254.")) continue;
+            const out = if (family == linux.AF.INET) &v4 else &v6;
+            if (out.items.len > 0) try out.appendSlice(arena, ", ");
+            try out.appendSlice(arena, text);
+        }
+        if (v4.items.len == 0 and v6.items.len == 0) continue;
+        var path: [128]u8 = undefined;
+        const wireless = std.fmt.bufPrintSentinel(&path, "/sys/class/net/{s}/wireless", .{name}, 0) catch continue;
+        const net = bar.network;
+        const header = if (net.connected and c.access(wireless.ptr, c.F_OK) == 0)
+            try std.fmt.allocPrint(arena, "{s}  {s} ({d}%)", .{ name, net.name[0..net.name_len], net.signal })
+        else
+            try arena.dupe(u8, name);
+        try rows.append(arena, .{ .kind = .text, .label = header });
+        for ([_][]const u8{ v4.items, v6.items }) |addresses| if (addresses.len > 0) {
+            try rows.append(arena, .{ .kind = .text, .label = try std.fmt.allocPrint(arena, "    {s}", .{addresses}) });
+        };
+    }
+    if (rows.items.len == 0) try textRows(arena, rows, "No addresses");
+}
+
+fn bluetoothTip(bar: *Bar, arena: std.mem.Allocator, rows: *std.ArrayList(Popup.Row)) !void {
+    const bt = &bar.bluetooth;
+    if (!bt.known or !bt.powered) return textRows(arena, rows, "Bluetooth: Powered Off");
+    const adapter = &bt.adapter;
+    const title = if (adapter.name_len > 0) adapter.name[0..adapter.name_len] else "Bluetooth Adapter";
+    try textRows(arena, rows, try std.fmt.allocPrint(arena, "{s}  {s}", .{ title, adapter.address[0..adapter.address_len] }));
+    for (bt.devices[0..bt.device_count]) |*device| {
+        const line = if (device.battery) |pct|
+            try std.fmt.allocPrint(arena, "   {s}  {s}  {d}%", .{ device.name[0..device.name_len], device.address[0..device.address_len], pct })
+        else
+            try std.fmt.allocPrint(arena, "   {s}  {s}", .{ device.name[0..device.name_len], device.address[0..device.address_len] });
+        try textRows(arena, rows, line);
+    }
+}
+
+fn placePopup(bar: *Bar, popup: *Popup) void {
+    const s = bar.surface orelse return;
+    const scale = @as(f32, @floatFromInt(s.scale120)) / 120;
+    popup.layout(bar.gpa, &bar.fonts, scale, switch (popup.kind) {
+        .power => menu_width,
+        .tray => tray_menu_width,
+        .tooltip => 0,
+    });
+    popup.height = @min(popup.height, max_popup_height);
+    const room: f32 = @floatFromInt(s.logical_width -| popup.width);
+    const left = if (bar.popupAnchor(popup.kind)) |centre| centre - @as(f32, @floatFromInt(popup.width)) / 2 else room;
+    popup.left = @intFromFloat(@round(std.math.clamp(left, 0, room)));
+}
+
+fn openPopup(bar: *Bar, kind: Popup.Kind) void {
+    bar.closePopup();
+    const s = bar.surface orelse return;
+    bar.popup = .{ .kind = kind, .arena = .init(bar.gpa) };
+    const popup = &bar.popup.?;
+    bar.buildRows(popup) catch {};
+    if (popup.rows.len == 0) return bar.closePopup();
+    bar.placePopup(popup);
+    popup.surface = Surface.createLayer(bar.gpa, bar.client, bar.gfx, bar.loop, s.output, .{
+        .layer = if (kind == .tooltip) .overlay else .top,
+        .anchor = .{ .left = true, .bottom = true },
+        .width = popup.width,
+        .height = popup.height,
+        .margin = .{ 0, 0, 0, popup.left },
+        .namespace = if (kind == .tooltip) "bar-tooltip" else "bar-menu",
+    }, .{ .ctx = bar, .draw = draw, .closed = closed }) catch |err| {
+        std.log.err("popup failed: {t}", .{err});
+        return bar.closePopup();
+    };
+}
+
+fn updatePopup(bar: *Bar) void {
+    const popup = if (bar.popup) |*p| p else return;
+    const before = .{ popup.width, popup.height, popup.left };
+    bar.buildRows(popup) catch {};
+    if (popup.rows.len == 0) return bar.closePopup();
+    bar.placePopup(popup);
+    popup.dirty = true;
+    const surface = popup.surface orelse return;
+    if (std.meta.eql(before, .{ popup.width, popup.height, popup.left })) return surface.requestDraw();
+    const ls = surface.layer_surface orelse return;
+    ls.setSize(popup.width, popup.height);
+    ls.setMargin(0, 0, 0, popup.left);
+    surface.wl_surface.commit();
+    surface.requestDraw();
+}
+
+fn closePopup(bar: *Bar) void {
+    bar.close_timer.disarm();
+    bar.pending_menu = null;
+    var popup = bar.popup orelse return;
+    bar.popup = null;
+    bar.gfx.device.deviceWaitIdle() catch {};
+    if (popup.surface) |s| s.destroy();
+    if (popup.texture) |*t| t.destroy(bar.gfx);
+    popup.arena.deinit();
+    if (popup.kind == .tray) if (bar.tray) |t| t.closeMenu();
 }
 
 fn onSensor(ctx: *anyopaque) void {
@@ -315,11 +630,28 @@ fn onScroll(ctx: *anyopaque, surface: *wl.Surface, pos: [2]f64, amount: f64) voi
     const y = pos[1] - bar.offset();
     if (s.wl_surface != surface or y < 0 or y >= height) return;
     const module = bar.moduleAt(pos[0]) orelse return;
+    bar.stopTooltip();
     bar.scroll += amount;
+    if (module == .network or module == .bluetooth) {
+        if (@abs(bar.scroll) < scroll_notch) return;
+        const forward = bar.scroll > 0;
+        bar.scroll = 0;
+        if (module == .network) {
+            bar.show_ip = !bar.show_ip;
+        } else {
+            const count = bar.bluetooth.device_count;
+            if (count < 2) return;
+            bar.bt_index = (bar.bt_index % count + (if (forward) 1 else count - 1)) % count;
+        }
+        return bar.invalidate();
+    }
     const steps: i32 = @intFromFloat(std.math.clamp(@trunc(-bar.scroll / scroll_per_step), -20, 20));
     if (steps == 0) return;
     bar.scroll += @as(f64, @floatFromInt(steps)) * scroll_per_step;
     switch (module) {
+        .tray => if (bar.tray) |tray| if (bar.iconAt(pos[0])) |hit| {
+            if (tray.find(hit.serial)) |item| tray.scroll(item, steps * 120);
+        },
         .audio => if (bar.audio) |a| {
             a.step(steps);
             bar.invalidate();
@@ -351,7 +683,10 @@ fn readRadios(bar: *Bar) bool {
 fn closed(ctx: *anyopaque, surface: *Surface) void {
     const bar: *Bar = @ptrCast(@alignCast(ctx));
     if (bar.surface == surface) bar.surface = null;
-    if (bar.menu == surface) bar.menu = null;
+    if (bar.popup) |*p| if (p.surface == surface) {
+        p.surface = null;
+        bar.closePopup();
+    };
     surface.destroy();
 }
 
@@ -510,6 +845,11 @@ fn event(bar: *Bar, text: []const u8) void {
     if (std.mem.eql(u8, name, "activewindow")) {
         const comma = std.mem.indexOfScalar(u8, data, ',') orelse data.len;
         bar.setWindow(data[0..comma], if (comma < data.len) data[comma + 1 ..] else "");
+    } else if (std.mem.eql(u8, name, "activewindowv2") and data.len > 0) {
+        const address = std.fmt.parseInt(u64, data, 16) catch return;
+        if (address == bar.focused) return;
+        bar.focused = address;
+        if (bar.popup) |p| if (p.kind != .tooltip) bar.closePopup();
     } else if (std.mem.eql(u8, name, "closewindow") or
         (std.mem.eql(u8, name, "activewindowv2") and data.len == 0) or
         (std.mem.eql(u8, name, "workspace") and (data.len == 0 or std.mem.eql(u8, data, "0"))))
@@ -564,6 +904,23 @@ fn measure(bar: *Bar, text: []const u8, scale: f32) !f32 {
     return try bar.fonts.measure(bar.gpa, text) / scale;
 }
 
+fn primaryIp(buf: []u8) ?[]const u8 {
+    var list: [*c]c.struct_ifaddrs = null;
+    if (c.getifaddrs(&list) != 0) return null;
+    defer c.freeifaddrs(list);
+    var it = list;
+    while (it != null) : (it = it.*.ifa_next) {
+        const addr = it.*.ifa_addr;
+        if (addr == null or addr.*.sa_family != linux.AF.INET) continue;
+        var path: [128]u8 = undefined;
+        const wireless = std.fmt.bufPrintSentinel(&path, "/sys/class/net/{s}/wireless", .{std.mem.span(it.*.ifa_name)}, 0) catch continue;
+        if (c.access(wireless.ptr, c.F_OK) != 0) continue;
+        if (c.getnameinfo(addr, 16, buf.ptr, @intCast(buf.len), null, 0, c.NI_NUMERICHOST) != 0) continue;
+        return std.mem.sliceTo(buf, 0);
+    }
+    return null;
+}
+
 fn drawText(bar: *Bar, canvas: Canvas, x: f32, text: []const u8, color: Rgb) !void {
     try canvas.text(bar.gpa, &bar.fonts, x, 0, height, text, color);
 }
@@ -583,6 +940,7 @@ fn render(bar: *Bar, width: u32, px_height: u32, logical_width: f32, scale: f32)
     canvas.fillRect(0, 0, logical_width + 1, height, bg);
     bar.fonts.setSize(font_size * scale);
     bar.hits = @splat(.{ 0, 0 });
+    bar.tray_count = 0;
 
     var temp_buf: [32]u8 = undefined;
     var cpu_buf: [32]u8 = undefined;
@@ -626,6 +984,8 @@ fn render(bar: *Bar, width: u32, px_height: u32, logical_width: f32, scale: f32)
         right -= spacing;
     }
 
+    right = bar.renderTray(canvas, right) catch right;
+
     var left: f32 = margin;
     var net_buf: [128]u8 = undefined;
     var bt_buf: [128]u8 = undefined;
@@ -637,10 +997,14 @@ fn render(bar: *Bar, width: u32, px_height: u32, logical_width: f32, scale: f32)
     left_count += 1;
 
     const net = bar.network;
+    var ip_buf: [64]u8 = undefined;
+    const ip = if (bar.show_ip and net.connected) primaryIp(&ip_buf) else null;
     const net_text = if (!net.known)
         "\u{f05a9}"
     else if (!net.connected)
         "Disconnected \u{f05aa}"
+    else if (ip) |address|
+        try std.fmt.bufPrint(&net_buf, "{s} \u{f05a9}", .{address})
     else
         try std.fmt.bufPrint(&net_buf, "{s} ({d}%) \u{f05a9}", .{ net.name[0..net.name_len], net.signal });
     stubs[left_count] = .{ .module = .network, .text = net_text, .color = if (net.known and !net.connected) fuchsia else lavender };
@@ -649,12 +1013,16 @@ fn render(bar: *Bar, width: u32, px_height: u32, logical_width: f32, scale: f32)
     const bt = bar.bluetooth;
     const bt_text = if (!bt.known or !bt.powered)
         "\u{f294} Off"
-    else if (bt.name_len == 0)
+    else if (bt.device_count == 0)
         "\u{f294} On"
-    else if (bt.battery) |pct|
-        try std.fmt.bufPrint(&bt_buf, "\u{f294} {s} {d}%", .{ bt.name[0..bt.name_len], pct })
-    else
-        try std.fmt.bufPrint(&bt_buf, "\u{f294} {s}", .{bt.name[0..bt.name_len]});
+    else device: {
+        const device = &bt.devices[bar.bt_index % bt.device_count];
+        const name = device.name[0..device.name_len];
+        break :device if (device.battery) |pct|
+            try std.fmt.bufPrint(&bt_buf, "\u{f294} {s} {d}%", .{ name, pct })
+        else
+            try std.fmt.bufPrint(&bt_buf, "\u{f294} {s}", .{name});
+    };
     stubs[left_count] = .{ .module = .bluetooth, .text = bt_text, .color = if (bt.powered) lavender else fuchsia };
     left_count += 1;
 
@@ -727,81 +1095,100 @@ fn upload(bar: *Bar, texture: *?Texture, canvas: Canvas) !void {
     try shot.finish();
 }
 
-fn renderMenu(bar: *Bar, width: u32, px_height: u32, scale: f32) !void {
+fn renderTray(bar: *Bar, canvas: Canvas, right: f32) !f32 {
+    const tray = bar.tray orelse return right;
+    var count: usize = 0;
+    for (tray.items.items) |item| if (item.visible() and count < bar.tray_hits.len) {
+        count += 1;
+    };
+    if (count == 0) return right;
+    const n: f32 = @floatFromInt(count);
+    const w = 7 * 2 + n * icon_size + (n - 1) * icon_gap;
+    const start = right - w;
+    canvas.fillRect(start, 0, w, height, lavender);
+    var x = start + 7;
+    for (tray.items.items) |item| {
+        if (!item.visible() or bar.tray_count == count) continue;
+        if (item.icon) |icon| canvas.image(x, (height - icon_size) / 2, icon_size, icon_size, icon) else try bar.drawText(canvas, x + 4, "\u{f128}", dark);
+        bar.tray_hits[bar.tray_count] = .{ .serial = item.serial, .x0 = x - @as(f32, icon_gap) / 2, .x1 = x + icon_size + @as(f32, icon_gap) / 2 };
+        bar.tray_count += 1;
+        x += icon_size + icon_gap;
+    }
+    bar.hits[@intFromEnum(Module.tray)] = .{ start, right };
+    return start - spacing;
+}
+
+fn renderPopup(bar: *Bar, popup: *Popup, width: u32, px_height: u32, scale: f32) !void {
     const pixels = try bar.gpa.alloc(u8, @as(usize, width) * px_height * 4);
     defer bar.gpa.free(pixels);
+    @memset(pixels, 0);
     const canvas: Canvas = .{ .width = width, .height = px_height, .scale = scale, .pixels = pixels };
-    canvas.fillRect(0, 0, menu_width + 1, menu_height + 1, bg);
-    bar.fonts.setSize(font_size * scale);
-    var top: f32 = 0;
-    for (rows, 0..) |row, i| {
-        const h: f32 = @floatFromInt(rowHeight(row));
-        switch (row) {
-            .separator => canvas.fillRect(0, top, menu_width + 1, h, lavender),
-            .item => |item| {
-                const hovered = bar.menu_hover == i;
-                if (hovered) canvas.fillRect(0, top, menu_width + 1, h, lavender);
-                try canvas.text(bar.gpa, &bar.fonts, 7, top, h, item.label, if (hovered) dark else light);
-            },
-        }
-        top += h;
-    }
-    canvas.fillRect(0, 0, menu_width + 1, 1, lavender);
-    canvas.fillRect(0, menu_height - 1, menu_width + 1, 1, lavender);
-    canvas.fillRect(0, 0, 1, menu_height + 1, lavender);
-    canvas.fillRect(menu_width - 1, 0, 1, menu_height + 1, lavender);
-    try bar.upload(&bar.menu_texture, canvas);
+    try popup.render(bar.gpa, &bar.fonts, canvas);
+    try bar.upload(&popup.texture, canvas);
 }
 
 fn toggleMenu(bar: *Bar) void {
-    if (bar.menu != null) return bar.closeMenu();
-    const s = bar.surface orelse return;
-    bar.menu_hover = null;
-    bar.menu_dirty = true;
-    bar.menu = Surface.createLayer(bar.gpa, bar.client, bar.gfx, bar.loop, s.output, .{
-        .layer = .top,
-        .anchor = .{ .right = true, .bottom = true },
-        .width = menu_width,
-        .height = menu_height,
-        .namespace = "bar-menu",
-    }, .{ .ctx = bar, .draw = draw, .closed = closed }) catch |err| {
-        std.log.err("power menu failed: {t}", .{err});
-        return;
-    };
-}
-
-fn closeMenu(bar: *Bar) void {
-    bar.close_timer.disarm();
-    const menu = bar.menu orelse return;
-    bar.menu = null;
-    bar.gfx.device.deviceWaitIdle() catch {};
-    menu.destroy();
-    if (bar.menu_texture) |*t| t.destroy(bar.gfx);
-    bar.menu_texture = null;
+    const open_already = if (bar.popup) |p| p.kind == .power else false;
+    bar.closePopup();
+    if (!open_already) bar.openPopup(.power);
 }
 
 fn onCloseTimer(timer: *Loop.Timer) void {
     const bar: *Bar = @fieldParentPtr("close_timer", timer);
-    bar.closeMenu();
+    bar.closePopup();
+}
+
+fn hoverTarget(bar: *const Bar, pf: *const PointerFocus) ?Target {
+    const s = bar.surface orelse return null;
+    const pos = pf.pointerOn(s.wl_surface) orelse return null;
+    const x = bar.barPoint(s.wl_surface, pos) orelse return null;
+    return switch (bar.moduleAt(x) orelse return null) {
+        .network => .network,
+        .bluetooth => .bluetooth,
+        .tray => if (bar.iconAt(x)) |hit| .{ .tray = hit.serial } else null,
+        else => null,
+    };
+}
+
+fn stopTooltip(bar: *Bar) void {
+    bar.tip_timer.disarm();
+    if (bar.popup) |p| if (p.kind == .tooltip) bar.closePopup();
+}
+
+fn onTipTimer(timer: *Loop.Timer) void {
+    const bar: *Bar = @fieldParentPtr("tip_timer", timer);
+    if (bar.popup == null and bar.tip_target != null) bar.openPopup(.tooltip);
 }
 
 fn onMoved(ctx: *anyopaque) void {
     const bar: *Bar = @ptrCast(@alignCast(ctx));
-    const menu = bar.menu orelse return;
     const pf = bar.pointer_focus orelse return;
-    const on_menu = pf.pointerOn(menu.wl_surface);
-    const on_button = if (bar.surface) |s| if (pf.pointerOn(s.wl_surface)) |pos| pos[1] - bar.offset() < height and bar.moduleAt(pos[0]) == .power else false else false;
-    const hovered = if (on_menu) |pos| rowAt(pos[1]) else null;
-    if (hovered != bar.menu_hover) {
-        bar.menu_hover = hovered;
-        bar.menu_dirty = true;
-        menu.requestDraw();
+    const target = bar.hoverTarget(pf);
+    if (!std.meta.eql(target, bar.tip_target)) {
+        bar.stopTooltip();
+        bar.tip_target = target;
+        if (target != null) bar.tip_timer.arm(tip_delay_ms * std.time.ns_per_ms, 0);
+    }
+    const popup = if (bar.popup) |*p| p else return;
+    if (popup.kind == .tooltip) return;
+    const surface = popup.surface orelse return;
+    const on_menu = pf.pointerOn(surface.wl_surface);
+    const on_button = if (bar.surface) |s| if (pf.pointerOn(s.wl_surface)) |pos| if (bar.barPoint(s.wl_surface, pos)) |x| switch (popup.kind) {
+        .power => bar.moduleAt(x) == .power,
+        .tray => |serial| if (bar.iconAt(x)) |hit| hit.serial == serial else false,
+        .tooltip => false,
+    } else false else false else false;
+    const hovered = if (on_menu) |pos| popup.rowAt(pos[1]) else null;
+    if (hovered != popup.hover) {
+        popup.hover = hovered;
+        popup.dirty = true;
+        surface.requestDraw();
     }
     if (on_menu != null or on_button) bar.close_timer.disarm() else bar.close_timer.arm(250 * std.time.ns_per_ms, 0);
 }
 
 fn run(bar: *Bar, action: Action) void {
-    bar.closeMenu();
+    bar.closePopup();
     switch (action) {
         .suspend_ => {
             bar.actions.lock(bar.actions.ctx);
@@ -819,14 +1206,15 @@ fn draw(ctx: *anyopaque, surface: *Surface, info: Surface.DrawInfo) void {
     const bar: *Bar = @ptrCast(@alignCast(ctx));
     const extent = info.frame.extent;
     if (bar.slide.active()) bar.slide.update(info.now_ns);
-    const is_menu = bar.menu == surface;
-    const texture = if (is_menu) &bar.menu_texture else &bar.texture;
-    const dirty = if (is_menu) &bar.menu_dirty else &bar.dirty;
+    const popup: ?*Popup = if (bar.popup) |*p| (if (p.surface == surface) p else null) else null;
+    const is_menu = popup != null;
+    const texture = if (popup) |p| &p.texture else &bar.texture;
+    const dirty = if (popup) |p| &p.dirty else &bar.dirty;
     const want: u32 = if (is_menu or bar.expanded()) extent.height else @intFromFloat(@round(height * info.scale));
     const stale = if (texture.*) |t| t.width != extent.width or t.height != want else true;
     if (dirty.* or stale) {
-        const result = if (is_menu)
-            bar.renderMenu(extent.width, extent.height, info.scale)
+        const result = if (popup) |p|
+            bar.renderPopup(p, extent.width, extent.height, info.scale)
         else
             bar.render(extent.width, want, @floatFromInt(info.logical_width), info.scale);
         if (result) {
@@ -837,8 +1225,11 @@ fn draw(ctx: *anyopaque, surface: *Surface, info: Surface.DrawInfo) void {
     const lw: i32 = @intCast(info.logical_width);
     const lh: i32 = @intCast(info.logical_height);
     const solid: i32 = @intFromFloat(@ceil(top));
-    surface.setOpaqueRect(.{ 0, solid, lw, lh - solid });
-    if (!is_menu) surface.setInputRects(&.{.{ 0, @intFromFloat(top), lw, lh - @as(i32, @intFromFloat(top)) }});
+    const see_through = if (popup) |p| p.hasGaps() else false;
+    surface.setOpaqueRect(if (see_through) null else .{ 0, solid, lw, lh - solid });
+    if (popup) |p| {
+        if (p.kind == .tooltip) surface.setInputRects(&.{});
+    } else surface.setInputRects(&.{.{ 0, @intFromFloat(top), lw, lh - @as(i32, @intFromFloat(top)) }});
 
     Swapchain.beginRendering(info.frame, .{ 0, 0, 0, 0 });
     if (texture.*) |tex| {
@@ -864,18 +1255,36 @@ fn onPress(_: *anyopaque, _: *wl.Surface, _: [2]f64) void {}
 
 fn onRelease(ctx: *anyopaque, surface: *wl.Surface, start: [2]f64, pos: [2]f64) void {
     const bar: *Bar = @ptrCast(@alignCast(ctx));
-    if (bar.menu) |menu| if (menu.wl_surface == surface) {
-        const i = rowAt(pos[1]) orelse return;
-        if (rowAt(start[1]) != i or pos[0] < 0 or pos[0] >= menu_width) return;
-        return bar.run(rows[i].item.action);
+    if (bar.held) {
+        bar.held = false;
+        return;
+    }
+    if (bar.popup) |*p| if (p.surface) |menu| if (menu.wl_surface == surface) {
+        if (p.kind == .tooltip) return;
+        const i = p.rowAt(pos[1]) orelse return;
+        if (p.rowAt(start[1]) != i or pos[0] < 0 or pos[0] >= @as(f64, @floatFromInt(p.width))) return;
+        const row = p.rows[i];
+        if (p.kind == .power) return bar.run(@enumFromInt(row.id));
+        const tray = bar.tray orelse return;
+        if (row.mark == .opened or row.mark == .closed) return tray.toggleSubmenu(row.id);
+        tray.click(row.id);
+        return bar.closePopup();
     };
     const s = bar.surface orelse return;
     const y = pos[1] - bar.offset();
     if (s.wl_surface != surface or y < 0 or y >= height) return;
     const module = bar.moduleAt(pos[0]) orelse return;
     if (bar.moduleAt(start[0]) != module) return;
-    if (module != .power) bar.closeMenu();
+    if (module != .power and module != .tray) bar.closePopup();
     switch (module) {
+        .tray => {
+            const tray = bar.tray orelse return;
+            const hit = bar.iconAt(pos[0]) orelse return;
+            const item = tray.find(hit.serial) orelse return;
+            if (item.item_is_menu and item.menu_path.len > 0) return bar.trayMenu(hit.serial);
+            bar.closePopup();
+            tray.activate(item, @intFromFloat(pos[0]), 0);
+        },
         .clock => {
             bar.show_date = !bar.show_date;
             _ = bar.readClock();
@@ -889,7 +1298,7 @@ fn onRelease(ctx: *anyopaque, surface: *wl.Surface, start: [2]f64, pos: [2]f64) 
         .network => bar.spawn("ghostty --command=impala"),
         .bluetooth => bar.spawn("ghostty --command=bluetuith"),
         .audio => bar.spawn("ghostty --command=pulsemixer"),
-        .backlight => {},
+        .backlight => bar.spawn("ghostty --command=hyprmoncfg"),
         .cpu, .temperature => bar.spawn("ghostty --command=btop"),
         .title => bar.spawn("killall rofi || rofi -show drun"),
         .power => bar.toggleMenu(),

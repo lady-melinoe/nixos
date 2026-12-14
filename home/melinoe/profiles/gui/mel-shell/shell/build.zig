@@ -42,7 +42,7 @@ pub fn build(b: *std.Build) void {
 
     const shaders = b.createModule(.{ .root_source_file = compileShaders(b) });
 
-    const c_libs = [_][]const u8{ "xkbcommon", "pam", "freetype2", "harfbuzz", "fontconfig", "libsystemd", "libpulse" };
+    const c_libs = [_][]const u8{ "xkbcommon", "pam", "freetype2", "harfbuzz", "fontconfig", "libsystemd", "libpulse", "cairo", "librsvg-2.0" };
     const translate_c = b.addTranslateC(.{
         .root_source_file = b.path("src/c.h"),
         .target = target,
