@@ -102,7 +102,7 @@ hl.config({
 
     render = {
         direct_scanout = 0,
-        cm_auto_hdr    = 1,
+        cm_auto_hdr    = 0,
         blend_space    = "lms",
     },
 

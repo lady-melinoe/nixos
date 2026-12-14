@@ -15,18 +15,6 @@ let
     };
     vendorHash = "sha256-5Iihn5N/W0FYJi2R+7HSWkn7ua2o2iFi06+e8HKti+A=";
   });
-
-  wvkbd = pkgs.wvkbd.overrideAttrs (old: {
-    postPatch = (old.postPatch or "") + ''
-      cp ${./wvkbd/layout.melinoe.h} layout.melinoe.h
-      cp ${./wvkbd/config.melinoe.h} config.melinoe.h
-      cp keymap.deskintl.h keymap.melinoe.h
-    '';
-    postInstall = (old.postInstall or "") + ''
-      make $installFlags LAYOUT=deskintl install
-      make $installFlags LAYOUT=melinoe install
-    '';
-  });
 in
 {
   imports = [ ./lock.nix ];
@@ -48,7 +36,7 @@ in
     playerctl
     brightnessctl
     activate-linux
-    wvkbd
+    dotool
     hyprmoncfg
 
     qt6Packages.qt6ct

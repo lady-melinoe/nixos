@@ -43,7 +43,7 @@
       StandardError = "journal";
       UtmpIdentifier = "tty1";
       UtmpMode = "user";
-      ExecStart = "${pkgs.bashInteractive}/bin/bash -l -c 'exec uwsm start hyprland-uwsm.desktop -- -- --locked-cmd hyprlock'";
+      ExecStart = "${pkgs.bashInteractive}/bin/bash -l -c 'exec uwsm start hyprland-uwsm.desktop -- -- --locked-cmd mel-shell-start'";
     };
   };
 
@@ -71,16 +71,19 @@
 
   programs.dconf.enable = true;
 
-  security.pam.services.hyprlock = { };
-  security.pam.services.hyprlock.fprintAuth = false;
   security.pam.services.mel-shell = { };
   security.pam.services.mel-shell.fprintAuth = false;
+  security.pam.services.mel-shell.nodelay = true;
+  security.pam.services.mel-shell-fprint = {
+    unixAuth = false;
+    fprintAuth = true;
+  };
   services.pipewire = {
     enable = true;
     alsa.enable = true;
     pulse.enable = true;
   };
-  services.upower.enable = true; # hyprlock battery label
+  services.upower.enable = true; # mel-shell battery
   hardware.sensor.iio.enable = true; # hyprmoncfgd auto-rotation
 
   hardware.bluetooth.enable = true; # bar's Bluetooth module (Quickshell.Bluetooth, bluetoothctl)

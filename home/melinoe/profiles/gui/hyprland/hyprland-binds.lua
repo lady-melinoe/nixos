@@ -3,7 +3,7 @@ hl.config({
         kb_layout    = "us",
         kb_variant   = "",
         kb_model     = "",
-        kb_options   = "",
+        kb_options   = "compose:menu",
         kb_rules     = "",
         follow_mouse = 1,
         sensitivity  = 1.0,
@@ -29,13 +29,14 @@ hl.bind(mainMod .. " + R",     hl.dsp.exec_cmd("killall rofi || rofi -show drun"
 hl.bind(mainMod .. " + space", hl.dsp.exec_cmd("killall rofi || rofi -show drun"))
 hl.bind(mainMod .. " + C",     hl.dsp.window.close())
 hl.bind(mainMod .. " + L",     hl.dsp.exec_cmd("loginctl lock-session"))
+hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd("mel-shell-restart"), { locked = true })
 hl.bind(mainMod .. " + M",     hl.dsp.exec_cmd("hyprctl reload"))
 hl.bind(mainMod .. " + SHIFT + M", hl.dsp.exit(), { locked = true, release = true })
 
 hl.bind(mainMod .. " + ALT + S", hl.dsp.exec_cmd([[printf "\u00A7" | wl-copy -]]))
 hl.bind(mainMod .. " + a",       hl.dsp.exec_cmd("killall activate-linux || activate-linux"))
 hl.bind(mainMod .. " + SHIFT + R", hl.dsp.exec_cmd("hyprmoncfg rotation toggle"))
-hl.bind(mainMod .. " + K",       hl.dsp.exec_cmd("killall -s 34 wvkbd-melinoe"), { locked = true })
+hl.bind(mainMod .. " + K",       hl.dsp.exec_cmd("qs ipc -c mel-shell call osk toggle"), { locked = true })
 
 hl.bind("XF86AudioNext",  hl.dsp.exec_cmd("playerctl next"), { locked = true })
 hl.bind("XF86AudioPause", hl.dsp.exec_cmd("playerctl play-pause"), { locked = true })

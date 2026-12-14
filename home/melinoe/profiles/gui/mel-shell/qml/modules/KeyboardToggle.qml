@@ -1,5 +1,4 @@
 import QtQuick
-import Quickshell.Io
 import "../" as Bar
 
 Pill {
@@ -8,16 +7,12 @@ Pill {
     hPad: 3
     clickable: true
     implicitWidth: label.implicitWidth + hPad * 2
-    onClicked: proc.running = true
+    signal toggled
+    onClicked: toggled()
 
     PillText {
         id: label
         color: Bar.Colors.text
         text: "\uf11c"
-    }
-
-    Process {
-        id: proc
-        command: ["sh", "-c", "killall -s 34 wvkbd-melinoe"]
     }
 }
