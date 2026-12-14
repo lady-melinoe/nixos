@@ -30,6 +30,7 @@ hl.bind(mainMod .. " + space", hl.dsp.exec_cmd("killall rofi || rofi -show drun"
 hl.bind(mainMod .. " + C",     hl.dsp.window.close())
 hl.bind(mainMod .. " + L",     hl.dsp.exec_cmd("loginctl lock-session"))
 hl.bind(mainMod .. " + SHIFT + L", hl.dsp.exec_cmd("mel-shell-restart"), { locked = true })
+hl.bind(mainMod .. " + K",       hl.dsp.exec_cmd("mel-shell osk"), { locked = true })
 hl.bind(mainMod .. " + M",     hl.dsp.exec_cmd("hyprctl reload"))
 hl.bind(mainMod .. " + SHIFT + M", hl.dsp.exit(), { locked = true, release = true })
 

@@ -11,6 +11,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
+#include <pulse/pulseaudio.h>
 #include <systemd/sd-bus.h>
 #include <systemd/sd-login.h>
 #include <fcntl.h>

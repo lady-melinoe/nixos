@@ -13,6 +13,9 @@ pub const TapListener = struct {
     pressed: *const fn (ctx: *anyopaque, surface: *wl.Surface, pos: [2]f64) void,
     released: *const fn (ctx: *anyopaque, surface: *wl.Surface, start: [2]f64, pos: [2]f64) void,
     moved: ?*const fn (ctx: *anyopaque) void = null,
+    down: ?*const fn (ctx: *anyopaque, id: i32, surface: *wl.Surface, pos: [2]f64) void = null,
+    up: ?*const fn (ctx: *anyopaque, id: i32) void = null,
+    scroll: ?*const fn (ctx: *anyopaque, surface: *wl.Surface, pos: [2]f64, amount: f64) void = null,
 };
 
 pub const Press = struct {
@@ -173,6 +176,16 @@ fn hover(pf: *PointerFocus) void {
     for (pf.tap_listeners[0..pf.tap_listener_count]) |l| if (l.moved) |moved| moved(l.ctx);
 }
 
+const pointer_id = -1;
+
+fn down(pf: *PointerFocus, id: i32, surface: *wl.Surface, pos: [2]f64) void {
+    for (pf.tap_listeners[0..pf.tap_listener_count]) |l| if (l.down) |f| f(l.ctx, id, surface, pos);
+}
+
+fn up(pf: *PointerFocus, id: i32) void {
+    for (pf.tap_listeners[0..pf.tap_listener_count]) |l| if (l.up) |f| f(l.ctx, id);
+}
+
 fn begin(pf: *PointerFocus, press: Press) void {
     for (pf.tap_listeners[0..pf.tap_listener_count]) |l| l.pressed(l.ctx, press.surface, press.start);
 }
@@ -185,20 +198,27 @@ fn finish(pf: *PointerFocus, press: ?Press) void {
 fn touchListener(_: *wl.Touch, event: wl.Touch.Event, pf: *PointerFocus) void {
     switch (event) {
         .down => |d| {
-            if (pf.touch_press != null) return;
             const surface = d.surface orelse return;
             const pos = [2]f64{ d.x.toDouble(), d.y.toDouble() };
+            pf.down(d.id, surface, pos);
+            if (pf.touch_press != null) return;
             pf.touch_id = d.id;
             pf.touch_press = .{ .surface = surface, .start = pos, .now = pos };
             pf.begin(pf.touch_press.?);
         },
         .motion => |m| if (pf.touch_press) |*p| if (m.id == pf.touch_id) track(p, .{ m.x.toDouble(), m.y.toDouble() }),
-        .up => |u| if (u.id == pf.touch_id) {
+        .up => |u| {
+            pf.up(u.id);
+            if (u.id != pf.touch_id) return;
             const p = pf.touch_press;
             pf.touch_press = null;
             pf.finish(p);
         },
-        .cancel => pf.touch_press = null,
+        .cancel => {
+            pf.touch_press = null;
+            var id: i32 = 0;
+            while (id < 16) : (id += 1) pf.up(id);
+        },
         else => {},
     }
 }
@@ -214,6 +234,7 @@ fn pointerListener(_: *wl.Pointer, event: wl.Pointer.Event, pf: *PointerFocus) v
         .leave => {
             pf.focus = null;
             pf.button_press = null;
+            pf.up(pointer_id);
             pf.hover();
         },
         .motion => |m| {
@@ -222,14 +243,20 @@ fn pointerListener(_: *wl.Pointer, event: wl.Pointer.Event, pf: *PointerFocus) v
             if (pf.button_press) |*p| track(p, .{ pf.x, pf.y });
             pf.hover();
         },
+        .axis => |a| if (a.axis == .vertical_scroll) {
+            const surface = pf.focus orelse return;
+            for (pf.tap_listeners[0..pf.tap_listener_count]) |l| if (l.scroll) |f| f(l.ctx, surface, .{ pf.x, pf.y }, a.value.toDouble());
+        },
         .button => |b| if (b.button == 0x110) {
             if (b.state == .pressed) {
                 const surface = pf.focus orelse return;
                 pf.button_press = .{ .surface = surface, .start = .{ pf.x, pf.y }, .now = .{ pf.x, pf.y } };
+                pf.down(pointer_id, surface, .{ pf.x, pf.y });
                 pf.begin(pf.button_press.?);
             } else {
                 const p = pf.button_press;
                 pf.button_press = null;
+                pf.up(pointer_id);
                 pf.finish(p);
             }
         },

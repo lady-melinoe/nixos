@@ -20,6 +20,14 @@ faces: [max_faces]c.FT_Face = undefined,
 hb_fonts: [max_faces]*c.hb_font_t = undefined,
 count: usize = 0,
 px: f32 = 0,
+cache: std.StringHashMapUnmanaged(Label) = .empty,
+
+pub const Label = struct {
+    mask: []u8,
+    width: u32,
+    height: u32,
+    advance: f32,
+};
 
 pub fn init(family: [:0]const u8) !Fonts {
     var lib: c.FT_Library = null;
@@ -54,6 +62,33 @@ pub fn init(family: [:0]const u8) !Fonts {
     }
     if (fonts.count == 0) return error.NoFonts;
     return fonts;
+}
+
+pub fn label(fonts: *Fonts, gpa: std.mem.Allocator, text: []const u8, height: u32) !Label {
+    var key_buf: [96]u8 = undefined;
+    const key = try std.fmt.bufPrint(&key_buf, "{d}:{d}:{s}", .{ fonts.px, height, text });
+    if (fonts.cache.get(key)) |hit| return hit;
+    const advance = try fonts.measure(gpa, text);
+    const width: u32 = @as(u32, @intFromFloat(@ceil(advance))) + 8;
+    const mask = try gpa.alloc(u8, width * height);
+    errdefer gpa.free(mask);
+    @memset(mask, 0);
+    const baseline = @round((@as(f32, @floatFromInt(height)) - fonts.lineHeight()) / 2 + fonts.ascender());
+    try fonts.draw(gpa, .{ .width = width, .height = height, .pixels = mask }, 4, baseline, text);
+    const owned = try gpa.dupe(u8, key);
+    errdefer gpa.free(owned);
+    const entry: Label = .{ .mask = mask, .width = width, .height = height, .advance = advance };
+    try fonts.cache.put(gpa, owned, entry);
+    return entry;
+}
+
+pub fn clearCache(fonts: *Fonts, gpa: std.mem.Allocator) void {
+    var it = fonts.cache.iterator();
+    while (it.next()) |e| {
+        gpa.free(e.value_ptr.mask);
+        gpa.free(e.key_ptr.*);
+    }
+    fonts.cache.clearAndFree(gpa);
 }
 
 pub fn deinit(fonts: *Fonts) void {

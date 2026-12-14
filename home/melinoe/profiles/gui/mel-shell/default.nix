@@ -1,6 +1,8 @@
-{ lib, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
-  mel-shell = pkgs.callPackage ./package.nix { };
+  mel-shell = pkgs.callPackage ./package.nix {
+    optimize = if config.melinoe.mel-shell.debug then "Debug" else "ReleaseSafe";
+  };
   bin = lib.getExe mel-shell;
   systemctl = "${pkgs.systemd}/bin/systemctl";
   busName = "xyz.melinoe.MelShell";
@@ -17,7 +19,9 @@ let
   '';
 in
 {
-  home.packages = with pkgs; [
+  options.melinoe.mel-shell.debug = lib.mkEnableOption "a debug build of mel-shell";
+
+  config.home.packages = with pkgs; [
     mel-shell
     start
     restart
@@ -27,7 +31,7 @@ in
     pulsemixer
   ];
 
-  systemd.user.services.mel-shell = {
+  config.systemd.user.services.mel-shell = {
     Unit = {
       Description = "mel-shell";
       PartOf = [ "graphical-session.target" ];
@@ -43,7 +47,7 @@ in
     Install.WantedBy = [ "graphical-session.target" ];
   };
 
-  xdg.dataFile."dbus-1/services/${busName}.service".text = ''
+  config.xdg.dataFile."dbus-1/services/${busName}.service".text = ''
     [D-BUS Service]
     Name=${busName}
     Exec=${pkgs.coreutils}/bin/false

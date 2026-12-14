@@ -8,7 +8,11 @@ let
   tools = import ../tools { inherit pkgs lib nixosConfigurations; };
 in
 {
-  inherit nixosConfigurations;
+  nixosConfigurations = nixosConfigurations // {
+    morrigan-shell-debug = nixosConfigurations.morrigan.extendModules {
+      modules = [ { melinoe.home = [ { melinoe.mel-shell.debug = true; } ]; } ];
+    };
+  };
 
   formatter.${system} = pkgs.nixfmt-tree;
 

@@ -10,6 +10,8 @@ const Logind = @import("Logind.zig");
 const Service = @import("Service.zig");
 const Mpris = @import("Mpris.zig");
 const Bar = @import("../bar/Bar.zig");
+const Osk = @import("../osk/Osk.zig");
+const VirtualKeyboard = @import("../wl/VirtualKeyboard.zig");
 const hyprland = @import("../compositor/hyprland.zig");
 
 const linux = std.os.linux;
@@ -34,6 +36,7 @@ system_bus: ?*Bus = null,
 logind: ?*Logind = null,
 service: ?*Service = null,
 bar: ?*Bar = null,
+osk: Osk = .{},
 sleep_pending: bool = false,
 signal_fd: i32 = -1,
 signal_source: Loop.Source = undefined,
@@ -62,6 +65,16 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
     defer locker.destroy();
 
     var shell: Shell = .{ .gpa = gpa, .options = options, .loop = &loop, .client = client, .locker = locker };
+    shell.osk.keyboard = VirtualKeyboard.create(gpa, client) catch |err| blk: {
+        std.log.warn("on-screen keyboard cannot type: {t}", .{err});
+        break :blk null;
+    };
+    defer if (shell.osk.keyboard) |k| {
+        shell.osk.releaseAll();
+        k.destroy();
+    };
+    locker.osk = &shell.osk;
+    locker.keyboard_changed = onKeyboardChanged;
     locker.listener = .{ .ctx = &shell, .locked = onLocked, .secure = onSecure, .released = onReleased, .unlocked = onUnlocked };
     client.listener = .{ .ctx = &shell, .output_added = onOutputAdded, .output_removed = onOutputRemoved };
 
@@ -92,10 +105,10 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
 
     shell.user_bus = try Bus.open(gpa, &loop, .user);
     defer if (shell.user_bus) |b| b.close();
-    shell.service = try Service.create(gpa, shell.user_bus.?, .{ .ctx = &shell, .lock = onServiceLock, .locked = serviceLocked });
+    shell.service = try Service.create(gpa, shell.user_bus.?, .{ .ctx = &shell, .lock = onServiceLock, .locked = serviceLocked, .keyboard = onServiceKeyboard });
     defer if (shell.service) |s| s.destroy();
 
-    shell.bar = Bar.create(gpa, &loop, client, &gfx, options.environ, locker.pointer_focus, .{ .ctx = &shell, .lock = onBarLock }) catch |err| blk: {
+    shell.bar = Bar.create(gpa, &loop, client, &gfx, options.environ, locker.pointer_focus, &shell.osk, .{ .ctx = &shell, .lock = onBarLock }, shell.system_bus) catch |err| blk: {
         std.log.err("bar unavailable: {t}", .{err});
         break :blk null;
     };
@@ -134,6 +147,16 @@ fn onBarLock(ctx: *anyopaque) void {
     const shell: *Shell = @ptrCast(@alignCast(ctx));
     std.log.info("lock requested from the bar", .{});
     shell.requestLock(.animated);
+}
+
+fn onServiceKeyboard(ctx: *anyopaque) void {
+    const shell: *Shell = @ptrCast(@alignCast(ctx));
+    if (shell.locker.isLocked()) shell.locker.toggleKeyboard() else if (shell.bar) |b| b.toggleKeyboard();
+}
+
+fn onKeyboardChanged(ctx: *anyopaque) void {
+    const shell: *Shell = @ptrCast(@alignCast(ctx));
+    if (shell.bar) |b| b.syncKeyboard();
 }
 
 fn serviceLocked(ctx: *anyopaque) bool {

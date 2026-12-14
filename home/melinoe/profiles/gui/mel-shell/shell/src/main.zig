@@ -29,6 +29,7 @@ const usage =
     \\                                       screenshot the first output to <prefix>NNN-Tms.ppm
     \\  run [wallpaper.png] [--locked]     run the shell; wallpaper defaults to $MEL_WALLPAPER
     \\  lock                                 ask the running shell to lock (starts it through D-Bus activation if installed)
+    \\  osk                                  toggle the on-screen keyboard
     \\  lockImmediate                        lock with the doors already closed (no animation)
     \\  lock-test <wallpaper.png> [test_seconds]
     \\                                       lock until a password or fingerprint unlocks; optional auto-unlock for testing
@@ -105,9 +106,11 @@ pub fn main(init: std.process.Init) !void {
             .validation = init.environ_map.get("MEL_VK_VALIDATION") != null,
         });
     } else if (std.mem.eql(u8, cmd, "lock")) {
-        try Service.requestLock(false);
+        try Service.call("Lock");
     } else if (std.mem.eql(u8, cmd, "lockImmediate")) {
-        try Service.requestLock(true);
+        try Service.call("LockImmediate");
+    } else if (std.mem.eql(u8, cmd, "osk")) {
+        try Service.call("ToggleKeyboard");
     } else if (std.mem.eql(u8, cmd, "lock-test")) {
         if (args.len < 3) return fail(usage, .{});
         try lockcmd.run(init.gpa, init.io, .{

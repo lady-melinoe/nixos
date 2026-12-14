@@ -14,12 +14,25 @@ const Texture = @import("../gfx/Texture.zig");
 const Fonts = @import("../text/Fonts.zig");
 const Status = @import("../lock/Status.zig");
 const hyprland = @import("../compositor/hyprland.zig");
+const anim = @import("../anim.zig");
+const Osk = @import("../osk/Osk.zig");
+const View = @import("../osk/View.zig");
+const Canvas = @import("../gfx/Canvas.zig");
+const Audio = @import("Audio.zig");
+const Backlight = @import("Backlight.zig");
+const Radio = @import("Radio.zig");
+const Bus = @import("../dbus/Bus.zig");
 
 const wl = wayland.client.wl;
 const linux = std.os.linux;
 const Bar = @This();
 
 const height = 36;
+const full_height = height + Osk.height;
+const slide_ms = 220;
+const scroll_per_step = 7.5;
+const backlight_step = 2;
+
 const font_size = 13;
 const margin = 3;
 const spacing = 4;
@@ -66,7 +79,7 @@ pub const Actions = struct {
     lock: *const fn (ctx: *anyopaque) void,
 };
 
-const Rgb = [3]u8;
+const Rgb = Canvas.Rgb;
 const bg: Rgb = .{ 0x24, 0x08, 0x44 };
 const light: Rgb = .{ 0xE8, 0xE0, 0xFF };
 const title_color: Rgb = .{ 0xF8, 0xF5, 0xFF };
@@ -76,7 +89,7 @@ const pale_violet: Rgb = .{ 0xC6, 0x8A, 0xFF };
 const teal: Rgb = .{ 0x52, 0xFF, 0xBD };
 const fuchsia: Rgb = .{ 0xFF, 0x4A, 0xD9 };
 
-const Module = enum { network, bluetooth, temperature, cpu, battery, clock, power, title };
+const Module = enum { keyboard, network, bluetooth, audio, backlight, temperature, cpu, battery, clock, power, title };
 const module_count = @typeInfo(Module).@"enum".field_names.len;
 
 const Push = extern struct {
@@ -101,11 +114,20 @@ environ: *const std.process.Environ.Map,
 actions: Actions,
 pointer_focus: ?*PointerFocus,
 menu: ?*Surface = null,
+audio: ?*Audio = null,
+backlight: Backlight = .{},
+system_bus: ?*Bus = null,
+network: Radio.Network = .{},
+bluetooth: Radio.Bluetooth = .{},
+scroll: f64 = 0,
 menu_texture: ?Texture = null,
 menu_dirty: bool = true,
 menu_hover: ?usize = null,
 close_timer: Loop.Timer = undefined,
 fonts: Fonts,
+key_fonts: Fonts,
+osk: *Osk,
+slide: anim.Anim = .{},
 sampler: vk.Sampler,
 pass: Pass,
 surface: ?*Surface = null,
@@ -139,12 +161,14 @@ class_len: usize = 0,
 title: [1024]u8 = undefined,
 title_len: usize = 0,
 
-pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const Context, environ: *const std.process.Environ.Map, pointer_focus: ?*PointerFocus, actions: Actions) !*Bar {
+pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const Context, environ: *const std.process.Environ.Map, pointer_focus: ?*PointerFocus, osk: *Osk, actions: Actions, system_bus: ?*Bus) !*Bar {
     const bar = try gpa.create(Bar);
     errdefer gpa.destroy(bar);
 
     var fonts = try Fonts.init("Symbols Nerd Font");
     errdefer fonts.deinit();
+    var key_fonts = try Fonts.init("Sans");
+    errdefer key_fonts.deinit();
     const sampler = try gfx.device.createSampler(&.{
         .mag_filter = .nearest,
         .min_filter = .nearest,
@@ -169,17 +193,24 @@ pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const 
         .format = Surface.format,
         .textures = 1,
         .sampler = sampler,
+        .blend = .premultiplied,
     });
     errdefer pass.deinit(gfx);
 
-    bar.* = .{ .gpa = gpa, .loop = loop, .client = client, .gfx = gfx, .environ = environ, .actions = actions, .pointer_focus = pointer_focus, .fonts = fonts, .sampler = sampler, .pass = pass };
+    bar.* = .{ .gpa = gpa, .loop = loop, .client = client, .gfx = gfx, .environ = environ, .actions = actions, .pointer_focus = pointer_focus, .fonts = fonts, .key_fonts = key_fonts, .osk = osk, .sampler = sampler, .pass = pass };
     try bar.timer.init(loop, onTick);
     try bar.blink_timer.init(loop, onBlink);
     try bar.close_timer.init(loop, onCloseTimer);
+    bar.system_bus = system_bus;
+    bar.backlight.init(loop, .{ .ctx = bar, .changed = onSensor });
+    bar.audio = Audio.create(gpa, loop, .{ .ctx = bar, .changed = onSensor }) catch |err| blk: {
+        std.log.warn("bar: no audio: {t}", .{err});
+        break :blk null;
+    };
     bar.refresh();
     bar.timer.arm(std.time.ns_per_s, std.time.ns_per_s);
     bar.connectEvents() catch |err| std.log.warn("bar: no hyprland events: {t}", .{err});
-    if (pointer_focus) |pf| pf.addTapListener(.{ .ctx = bar, .pressed = onPress, .released = onRelease, .moved = onMoved });
+    if (pointer_focus) |pf| pf.addTapListener(.{ .ctx = bar, .pressed = onPress, .released = onRelease, .moved = onMoved, .down = onDown, .up = onUp, .scroll = onScroll });
     if (client.outputs.items.len > 0) bar.open(client.outputs.items[0]);
     return bar;
 }
@@ -187,6 +218,10 @@ pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const 
 pub fn destroy(bar: *Bar) void {
     bar.closeMenu();
     bar.close_timer.deinit(bar.loop);
+    bar.key_fonts.clearCache(bar.gpa);
+    if (bar.audio) |a| a.destroy();
+    bar.backlight.deinit();
+    bar.key_fonts.deinit();
     if (bar.surface) |s| s.destroy();
     if (bar.events_fd >= 0) {
         bar.loop.remove(bar.events_fd);
@@ -206,8 +241,8 @@ fn open(bar: *Bar, output: *Client.Output) void {
     bar.surface = Surface.createLayer(bar.gpa, bar.client, bar.gfx, bar.loop, output, .{
         .layer = .top,
         .anchor = .{ .left = true, .right = true, .bottom = true },
-        .height = height,
-        .exclusive_zone = height,
+        .height = full_height,
+        .exclusive_zone = bar.zone(),
         .namespace = "bar",
     }, .{ .ctx = bar, .draw = draw, .closed = closed }) catch |err| {
         std.log.err("bar surface failed: {t}", .{err});
@@ -227,6 +262,90 @@ pub fn outputRemoved(bar: *Bar, output: *Client.Output) void {
     s.destroy();
     bar.surface = null;
     for (bar.client.outputs.items) |other| if (other != output) return bar.open(other);
+}
+
+fn zone(bar: *const Bar) i32 {
+    return if (bar.osk.open) full_height else height;
+}
+
+pub fn toggleKeyboard(bar: *Bar) void {
+    bar.osk.open = !bar.osk.open;
+    if (!bar.osk.open) bar.osk.reset();
+    bar.slide.to(Surface.monotonicNs(), if (bar.osk.open) 1 else 0, slide_ms, .out_cubic);
+    if (bar.surface) |s| if (s.layer_surface) |ls| ls.setExclusiveZone(bar.zone());
+    bar.invalidate();
+}
+
+pub fn syncKeyboard(bar: *Bar) void {
+    bar.slide.set(if (bar.osk.open) 1 else 0);
+    if (bar.surface) |s| if (s.layer_surface) |ls| ls.setExclusiveZone(bar.zone());
+    bar.invalidate();
+}
+
+fn offset(bar: *const Bar) f32 {
+    return Osk.height * (1 - bar.slide.value);
+}
+
+fn expanded(bar: *const Bar) bool {
+    return bar.osk.open or bar.slide.value > 0;
+}
+
+fn onDown(ctx: *anyopaque, id: i32, surface: *wl.Surface, pos: [2]f64) void {
+    const bar: *Bar = @ptrCast(@alignCast(ctx));
+    const s = bar.surface orelse return;
+    if (s.wl_surface != surface or !bar.osk.open) return;
+    const key = bar.osk.keyAt(pos[0], pos[1] - bar.offset() - height, @floatFromInt(s.logical_width)) orelse return;
+    bar.osk.press(id, key);
+    bar.invalidate();
+}
+
+fn onUp(ctx: *anyopaque, id: i32) void {
+    const bar: *Bar = @ptrCast(@alignCast(ctx));
+    if (bar.osk.release(id)) bar.invalidate();
+}
+
+fn onSensor(ctx: *anyopaque) void {
+    const bar: *Bar = @ptrCast(@alignCast(ctx));
+    bar.invalidate();
+}
+
+fn onScroll(ctx: *anyopaque, surface: *wl.Surface, pos: [2]f64, amount: f64) void {
+    const bar: *Bar = @ptrCast(@alignCast(ctx));
+    const s = bar.surface orelse return;
+    const y = pos[1] - bar.offset();
+    if (s.wl_surface != surface or y < 0 or y >= height) return;
+    const module = bar.moduleAt(pos[0]) orelse return;
+    bar.scroll += amount;
+    const steps: i32 = @intFromFloat(std.math.clamp(@trunc(-bar.scroll / scroll_per_step), -20, 20));
+    if (steps == 0) return;
+    bar.scroll += @as(f64, @floatFromInt(steps)) * scroll_per_step;
+    switch (module) {
+        .audio => if (bar.audio) |a| {
+            a.step(steps);
+            bar.invalidate();
+        },
+        .backlight => {
+            const current = bar.backlight.percent orelse return;
+            const next = std.math.clamp(@as(i32, @intCast(current)) + steps * backlight_step, 1, 100);
+            var buf: [96]u8 = undefined;
+            const command = std.fmt.bufPrint(&buf, "dispatch hl.dsp.exec_cmd([[brightnessctl set {d}%]])", .{next}) catch return;
+            bar.dispatch(command);
+            bar.backlight.percent = @intCast(next);
+            bar.invalidate();
+        },
+        else => {},
+    }
+}
+
+fn readRadios(bar: *Bar) bool {
+    const bus = bar.system_bus orelse return false;
+    const network = Radio.readNetwork(bus);
+    const bluetooth = Radio.readBluetooth(bus);
+    const changed = !std.meta.eql(network, bar.network) or !std.meta.eql(bluetooth, bar.bluetooth);
+    bar.network = network;
+    bar.bluetooth = bluetooth;
+    bus.dispatch();
+    return changed;
 }
 
 fn closed(ctx: *anyopaque, surface: *Surface) void {
@@ -260,6 +379,7 @@ fn refresh(bar: *Bar) void {
         changed = bar.readTemperature() or changed;
         changed = bar.readBattery() or changed;
     }
+    if (bar.ticks % 3 == 0) changed = bar.readRadios() or changed;
     if (changed) bar.invalidate();
 }
 
@@ -440,56 +560,12 @@ fn windowLabel(bar: *const Bar, buf: []u8) []const u8 {
     return if (title.len > 0) title else class;
 }
 
-const Canvas = struct {
-    width: u32,
-    height: u32,
-    scale: f32,
-    pixels: []u8,
-
-    fn fill(canvas: Canvas, x0: f32, w: f32, color: Rgb) void {
-        canvas.fillRect(x0, 0, w, @as(f32, @floatFromInt(canvas.height)) / canvas.scale + 1, color);
-    }
-
-    fn edge(canvas: Canvas, v: f32, limit: u32) u32 {
-        return @intFromFloat(std.math.clamp(@round(v * canvas.scale), 0, @as(f32, @floatFromInt(limit))));
-    }
-
-    fn fillRect(canvas: Canvas, x0: f32, y0: f32, w: f32, h: f32, color: Rgb) void {
-        const a = canvas.edge(x0, canvas.width);
-        const b = canvas.edge(x0 + w, canvas.width);
-        for (canvas.edge(y0, canvas.height)..canvas.edge(y0 + h, canvas.height)) |y| {
-            var x = a;
-            while (x < b) : (x += 1) canvas.pixels[(y * canvas.width + x) * 4 ..][0..4].* = .{ color[0], color[1], color[2], 255 };
-        }
-    }
-};
-
 fn measure(bar: *Bar, text: []const u8, scale: f32) !f32 {
     return try bar.fonts.measure(bar.gpa, text) / scale;
 }
 
 fn drawText(bar: *Bar, canvas: Canvas, x: f32, text: []const u8, color: Rgb) !void {
-    try bar.drawTextRow(canvas, x, 0, @as(f32, @floatFromInt(canvas.height)) / canvas.scale, text, color);
-}
-
-fn drawTextRow(bar: *Bar, canvas: Canvas, x: f32, top: f32, row: f32, text: []const u8, color: Rgb) !void {
-    const row_px: u32 = @intFromFloat(@round(row * canvas.scale));
-    const top_px: u32 = @intFromFloat(@round(top * canvas.scale));
-    const px_width = try bar.fonts.measure(bar.gpa, text);
-    const w: u32 = @as(u32, @intFromFloat(@ceil(px_width))) + 8;
-    const mask = try bar.gpa.alloc(u8, w * row_px);
-    defer bar.gpa.free(mask);
-    @memset(mask, 0);
-    const baseline = @round((@as(f32, @floatFromInt(row_px)) - bar.fonts.lineHeight()) / 2 + bar.fonts.ascender());
-    try bar.fonts.draw(bar.gpa, .{ .width = w, .height = row_px, .pixels = mask }, 4, baseline, text);
-    const origin: i64 = @as(i64, @intFromFloat(@round(x * canvas.scale))) - 4;
-    for (0..row_px) |y| for (0..w) |col| {
-        const a: u32 = mask[y * w + col];
-        const dx = origin + @as(i64, @intCast(col));
-        if (a == 0 or dx < 0 or dx >= canvas.width or top_px + y >= canvas.height) continue;
-        const dst = canvas.pixels[((top_px + y) * canvas.width + @as(usize, @intCast(dx))) * 4 ..][0..3];
-        for (dst, color) |*d, s| d.* = @intCast((@as(u32, s) * a + @as(u32, d.*) * (255 - a) + 127) / 255);
-    };
+    try canvas.text(bar.gpa, &bar.fonts, x, 0, height, text, color);
 }
 
 const Pill = struct {
@@ -504,7 +580,7 @@ fn render(bar: *Bar, width: u32, px_height: u32, logical_width: f32, scale: f32)
     const pixels = try bar.gpa.alloc(u8, @as(usize, width) * px_height * 4);
     defer bar.gpa.free(pixels);
     const canvas: Canvas = .{ .width = width, .height = px_height, .scale = scale, .pixels = pixels };
-    canvas.fill(0, logical_width + 1, bg);
+    canvas.fillRect(0, 0, logical_width + 1, height, bg);
     bar.fonts.setSize(font_size * scale);
     bar.hits = @splat(.{ 0, 0 });
 
@@ -544,21 +620,70 @@ fn render(bar: *Bar, width: u32, px_height: u32, logical_width: f32, scale: f32)
         const text_w = try bar.measure(pill.text, scale);
         const w = @ceil(text_w) + pill.pad * 2;
         right -= w;
-        if (pill.color) |color| canvas.fill(right, w, color);
+        if (pill.color) |color| canvas.fillRect(right, 0, w, height, color);
         try bar.drawText(canvas, right + (w - text_w) / 2, pill.text, pill.text_color);
         bar.hits[@intFromEnum(pill.module)] = .{ right, right + w };
         right -= spacing;
     }
 
     var left: f32 = margin;
-    const stubs = [_]Pill{
-        .{ .module = .network, .text = "\u{f05a9}", .color = lavender },
-        .{ .module = .bluetooth, .text = "\u{f294}", .color = lavender },
+    var net_buf: [128]u8 = undefined;
+    var bt_buf: [128]u8 = undefined;
+    var audio_buf: [64]u8 = undefined;
+    var light_buf: [32]u8 = undefined;
+    var stubs: [5]Pill = undefined;
+    var left_count: usize = 0;
+    stubs[left_count] = .{ .module = .keyboard, .text = "\u{f11c}", .color = null, .text_color = light, .pad = 3 };
+    left_count += 1;
+
+    const net = bar.network;
+    const net_text = if (!net.known)
+        "\u{f05a9}"
+    else if (!net.connected)
+        "Disconnected \u{f05aa}"
+    else
+        try std.fmt.bufPrint(&net_buf, "{s} ({d}%) \u{f05a9}", .{ net.name[0..net.name_len], net.signal });
+    stubs[left_count] = .{ .module = .network, .text = net_text, .color = if (net.known and !net.connected) fuchsia else lavender };
+    left_count += 1;
+
+    const bt = bar.bluetooth;
+    const bt_text = if (!bt.known or !bt.powered)
+        "\u{f294} Off"
+    else if (bt.name_len == 0)
+        "\u{f294} On"
+    else if (bt.battery) |pct|
+        try std.fmt.bufPrint(&bt_buf, "\u{f294} {s} {d}%", .{ bt.name[0..bt.name_len], pct })
+    else
+        try std.fmt.bufPrint(&bt_buf, "\u{f294} {s}", .{bt.name[0..bt.name_len]});
+    stubs[left_count] = .{ .module = .bluetooth, .text = bt_text, .color = if (bt.powered) lavender else fuchsia };
+    left_count += 1;
+
+    if (bar.audio) |audio| if (audio.state.sink.present) {
+        const sink = audio.state.sink;
+        const source = audio.state.source;
+        var w = std.Io.Writer.fixed(&audio_buf);
+        if (sink.muted) try w.writeAll("\u{eee8}") else {
+            const icon: []const u8 = if (sink.volume > 0.6) "\u{f028}" else if (sink.volume > 0) "\u{f027}" else "\u{f026}";
+            try w.print("{d}% {s}", .{ @as(u32, @intFromFloat(@round(sink.volume * 100))), icon });
+        }
+        if (source.present) {
+            if (source.muted) try w.writeAll("  \u{f131}") else try w.print("  \u{f130} {d}%", .{@as(u32, @intFromFloat(@round(source.volume * 100)))});
+        }
+        stubs[left_count] = .{ .module = .audio, .text = w.buffered(), .color = lavender };
+        left_count += 1;
     };
-    for (stubs) |pill| {
+
+    if (bar.backlight.percent) |pct| {
+        const icons = [_][]const u8{ "\u{e38d}", "\u{e3c9}", "\u{e3cb}", "\u{e3cd}", "\u{e3ce}", "\u{e3cf}", "\u{e3d1}", "\u{e3d3}", "\u{e39b}" };
+        const icon = icons[@min(icons.len - 1, pct * icons.len / 100)];
+        stubs[left_count] = .{ .module = .backlight, .text = try std.fmt.bufPrint(&light_buf, "{d}% {s}", .{ pct, icon }), .color = pale_violet };
+        left_count += 1;
+    }
+
+    for (stubs[0..left_count]) |pill| {
         const text_w = try bar.measure(pill.text, scale);
         const w = @ceil(text_w) + pill.pad * 2;
-        if (pill.color) |color| canvas.fill(left, w, color);
+        if (pill.color) |color| canvas.fillRect(left, 0, w, height, color);
         try bar.drawText(canvas, left + (w - text_w) / 2, pill.text, pill.text_color);
         bar.hits[@intFromEnum(pill.module)] = .{ left, left + w };
         left += w + spacing;
@@ -586,6 +711,7 @@ fn render(bar: *Bar, width: u32, px_height: u32, logical_width: f32, scale: f32)
         bar.hits[@intFromEnum(Module.title)] = .{ x - title_margin / 2, x + label_w + title_margin / 2 };
     }
 
+    if (bar.expanded()) try View.draw(bar.gpa, canvas, &bar.key_fonts, bar.osk, height, logical_width);
     try bar.upload(&bar.texture, canvas);
 }
 
@@ -615,7 +741,7 @@ fn renderMenu(bar: *Bar, width: u32, px_height: u32, scale: f32) !void {
             .item => |item| {
                 const hovered = bar.menu_hover == i;
                 if (hovered) canvas.fillRect(0, top, menu_width + 1, h, lavender);
-                try bar.drawTextRow(canvas, 7, top, h, item.label, if (hovered) dark else light);
+                try canvas.text(bar.gpa, &bar.fonts, 7, top, h, item.label, if (hovered) dark else light);
             },
         }
         top += h;
@@ -664,7 +790,7 @@ fn onMoved(ctx: *anyopaque) void {
     const menu = bar.menu orelse return;
     const pf = bar.pointer_focus orelse return;
     const on_menu = pf.pointerOn(menu.wl_surface);
-    const on_button = if (bar.surface) |s| if (pf.pointerOn(s.wl_surface)) |pos| bar.moduleAt(pos[0]) == .power else false else false;
+    const on_button = if (bar.surface) |s| if (pf.pointerOn(s.wl_surface)) |pos| pos[1] - bar.offset() < height and bar.moduleAt(pos[0]) == .power else false else false;
     const hovered = if (on_menu) |pos| rowAt(pos[1]) else null;
     if (hovered != bar.menu_hover) {
         bar.menu_hover = hovered;
@@ -692,30 +818,39 @@ fn run(bar: *Bar, action: Action) void {
 fn draw(ctx: *anyopaque, surface: *Surface, info: Surface.DrawInfo) void {
     const bar: *Bar = @ptrCast(@alignCast(ctx));
     const extent = info.frame.extent;
+    if (bar.slide.active()) bar.slide.update(info.now_ns);
     const is_menu = bar.menu == surface;
     const texture = if (is_menu) &bar.menu_texture else &bar.texture;
     const dirty = if (is_menu) &bar.menu_dirty else &bar.dirty;
-    const stale = if (texture.*) |t| t.width != extent.width or t.height != extent.height else true;
+    const want: u32 = if (is_menu or bar.expanded()) extent.height else @intFromFloat(@round(height * info.scale));
+    const stale = if (texture.*) |t| t.width != extent.width or t.height != want else true;
     if (dirty.* or stale) {
         const result = if (is_menu)
             bar.renderMenu(extent.width, extent.height, info.scale)
         else
-            bar.render(extent.width, extent.height, @floatFromInt(info.logical_width), info.scale);
+            bar.render(extent.width, want, @floatFromInt(info.logical_width), info.scale);
         if (result) {
             dirty.* = false;
         } else |err| std.log.err("bar render failed: {t}", .{err});
     }
-    surface.setOpaqueRect(.{ 0, 0, @intCast(info.logical_width), @intCast(info.logical_height) });
+    const top: f32 = if (is_menu) 0 else bar.offset();
+    const lw: i32 = @intCast(info.logical_width);
+    const lh: i32 = @intCast(info.logical_height);
+    const solid: i32 = @intFromFloat(@ceil(top));
+    surface.setOpaqueRect(.{ 0, solid, lw, lh - solid });
+    if (!is_menu) surface.setInputRects(&.{.{ 0, @intFromFloat(top), lw, lh - @as(i32, @intFromFloat(top)) }});
 
-    Swapchain.beginRendering(info.frame, .{ 0, 0, 0, 1 });
+    Swapchain.beginRendering(info.frame, .{ 0, 0, 0, 0 });
     if (texture.*) |tex| {
         const w: f32 = @floatFromInt(extent.width);
         const h: f32 = @floatFromInt(extent.height);
-        const push: Push = .{ .rect = .{ 0, 0, w, h }, .target = .{ w, h }, .params = .{ info.color.outScale(), 1, 0, 0 } };
+        const y = if (is_menu) 0 else @round(top * info.scale);
+        const push: Push = .{ .rect = .{ 0, y, w, @floatFromInt(tex.height) }, .target = .{ w, h }, .params = .{ info.color.outScale(), 1, 0, 0 } };
         bar.pass.bind(info.frame.cmd, extent.width, extent.height, &.{tex.view}, std.mem.asBytes(&push));
         info.frame.cmd.draw(6, 1, 0, 0);
     }
     info.frame.cmd.endRendering();
+    surface.setAnimating(!is_menu and bar.slide.active());
 }
 
 fn moduleAt(bar: *const Bar, x: f64) ?Module {
@@ -735,7 +870,8 @@ fn onRelease(ctx: *anyopaque, surface: *wl.Surface, start: [2]f64, pos: [2]f64) 
         return bar.run(rows[i].item.action);
     };
     const s = bar.surface orelse return;
-    if (s.wl_surface != surface or pos[1] < 0 or pos[1] >= height) return;
+    const y = pos[1] - bar.offset();
+    if (s.wl_surface != surface or y < 0 or y >= height) return;
     const module = bar.moduleAt(pos[0]) orelse return;
     if (bar.moduleAt(start[0]) != module) return;
     if (module != .power) bar.closeMenu();
@@ -749,8 +885,11 @@ fn onRelease(ctx: *anyopaque, surface: *wl.Surface, start: [2]f64, pos: [2]f64) 
             bar.show_time = !bar.show_time;
             bar.invalidate();
         },
+        .keyboard => bar.toggleKeyboard(),
         .network => bar.spawn("ghostty --command=impala"),
         .bluetooth => bar.spawn("ghostty --command=bluetuith"),
+        .audio => bar.spawn("ghostty --command=pulsemixer"),
+        .backlight => {},
         .cpu, .temperature => bar.spawn("ghostty --command=btop"),
         .title => bar.spawn("killall rofi || rofi -show drun"),
         .power => bar.toggleMenu(),

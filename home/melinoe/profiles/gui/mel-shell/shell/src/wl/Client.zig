@@ -8,6 +8,7 @@ const ext = wayland.client.ext;
 const xdg = wayland.client.xdg;
 const zwlr = wayland.client.zwlr;
 const zxdg = wayland.client.zxdg;
+const zwp = wayland.client.zwp;
 
 const Client = @This();
 
@@ -62,6 +63,7 @@ seat_caps: wl.Seat.Capability = .{},
 seat_listeners: [4]SeatListener = undefined,
 seat_listener_count: usize = 0,
 shm: ?*wl.Shm = null,
+virtual_keyboard: ?*zwp.VirtualKeyboardManagerV1 = null,
 wm_base: ?*xdg.WmBase = null,
 
 outputs: std.ArrayList(*Output) = .empty,
@@ -144,6 +146,8 @@ fn registryListener(registry: *wl.Registry, event: wl.Registry.Event, client: *C
                     seat.setListener(*Client, seatListener, client);
                     client.seat = seat;
                 }
+            } else if (eql(iface, zwp.VirtualKeyboardManagerV1.interface.name)) {
+                client.virtual_keyboard = registry.bind(g.name, zwp.VirtualKeyboardManagerV1, 1) catch return;
             } else if (eql(iface, wl.Shm.interface.name)) {
                 client.shm = registry.bind(g.name, wl.Shm, 1) catch return;
             } else if (eql(iface, zxdg.OutputManagerV1.interface.name)) {

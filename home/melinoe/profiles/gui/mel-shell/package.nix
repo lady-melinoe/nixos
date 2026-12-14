@@ -18,8 +18,9 @@
   systemdLibs,
   libxkbcommon,
   fontconfig,
-  autoPatchelfHook,
+  libpulseaudio,
   makeWrapper,
+  optimize ? "ReleaseSafe",
 }:
 let
   deps = linkFarm "mel-shell-zig-deps" [
@@ -48,6 +49,7 @@ stdenv.mkDerivation {
     fileset = lib.fileset.unions [
       ./shell/src
       ./shell/shaders
+      ./shell/protocols
       ./shell/assets
       ./shell/build.zig
       ./shell/build.zig.zon
@@ -59,7 +61,6 @@ stdenv.mkDerivation {
     pkg-config
     wayland-scanner
     shaderc
-    autoPatchelfHook
     makeWrapper
   ];
 
@@ -74,11 +75,7 @@ stdenv.mkDerivation {
     systemdLibs
     libxkbcommon
     fontconfig
-  ];
-
-  runtimeDependencies = [
-    vulkan-loader
-    wayland
+    libpulseaudio
   ];
 
   env = {
@@ -87,12 +84,13 @@ stdenv.mkDerivation {
   };
 
   dontConfigure = true;
+  dontStrip = optimize == "Debug";
   dontInstall = true;
 
   buildPhase = ''
     runHook preBuild
     export ZIG_GLOBAL_CACHE_DIR=$TMPDIR/zig-cache
-    zig build --system ${deps} -Doptimize=ReleaseSafe -Dcpu=baseline --prefix $out
+    zig build --system ${deps} -Doptimize=${optimize} -Dcpu=baseline --prefix $out
     mkdir -p $out/share/mel-shell
     cp -r assets/glyphs $out/share/mel-shell/glyphs
     wrapProgram $out/bin/mel-shell --set-default MEL_GLYPHS $out/share/mel-shell/glyphs

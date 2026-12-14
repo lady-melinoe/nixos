@@ -15,6 +15,7 @@ const introspection =
     \\  <interface name="xyz.melinoe.MelShell">
     \\    <method name="Lock"/>
     \\    <method name="LockImmediate"/>
+    \\    <method name="ToggleKeyboard"/>
     \\    <property name="Locked" type="b" access="read"/>
     \\  </interface>
     \\  <interface name="org.freedesktop.DBus.Introspectable">
@@ -31,6 +32,7 @@ pub const Listener = struct {
     ctx: *anyopaque,
     lock: *const fn (ctx: *anyopaque, immediate: bool) void,
     locked: *const fn (ctx: *anyopaque) bool,
+    keyboard: *const fn (ctx: *anyopaque) void,
 };
 
 gpa: std.mem.Allocator,
@@ -76,6 +78,10 @@ fn onMessage(m: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_error
         self.listener.lock(self.listener.ctx, true);
         return c.sd_bus_reply_method_return(m, null);
     }
+    if (c.sd_bus_message_is_method_call(m, iface, "ToggleKeyboard") > 0) {
+        self.listener.keyboard(self.listener.ctx);
+        return c.sd_bus_reply_method_return(m, null);
+    }
     if (c.sd_bus_message_is_method_call(m, "org.freedesktop.DBus.Introspectable", "Introspect") > 0) {
         return c.sd_bus_reply_method_return(m, "s", introspection.ptr);
     }
@@ -91,7 +97,7 @@ fn onMessage(m: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_error
     return 0;
 }
 
-pub fn requestLock(immediate: bool) !void {
+pub fn call(method: [*:0]const u8) !void {
     var raw: ?*c.sd_bus = null;
     var rc = c.sd_bus_open_user(&raw);
     if (rc < 0) {
@@ -101,9 +107,9 @@ pub fn requestLock(immediate: bool) !void {
     defer _ = c.sd_bus_flush_close_unref(raw);
     var err: c.sd_bus_error = std.mem.zeroes(c.sd_bus_error);
     defer c.sd_bus_error_free(&err);
-    rc = c.sd_bus_call_method(raw, name, path, iface, if (immediate) "LockImmediate" else "Lock", &err, null, null);
+    rc = c.sd_bus_call_method(raw, name, path, iface, method, &err, null, null);
     if (rc < 0) {
-        std.log.err("Lock: {s}", .{Bus.errorName(&err)});
-        return error.LockFailed;
+        std.log.err("{s}: {s}", .{ method, Bus.errorName(&err) });
+        return error.CallFailed;
     }
 }

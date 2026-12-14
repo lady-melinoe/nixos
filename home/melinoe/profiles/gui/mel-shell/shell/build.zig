@@ -18,6 +18,8 @@ pub fn build(b: *std.Build) void {
     scanner.addSystemProtocol("staging/color-management/color-management-v1.xml");
     scanner.addSystemProtocol("unstable/xdg-output/xdg-output-unstable-v1.xml");
     scanner.addCustomProtocol(.{ .cwd_relative = b.fmt("{s}/unstable/wlr-screencopy-unstable-v1.xml", .{wlr_protocols}) });
+    scanner.addCustomProtocol(b.path("protocols/virtual-keyboard-unstable-v1.xml"));
+    scanner.generate("zwp_virtual_keyboard_manager_v1", 1);
     scanner.generate("wl_compositor", 6);
     scanner.generate("wl_output", 4);
     scanner.generate("wl_seat", 7);
@@ -40,7 +42,7 @@ pub fn build(b: *std.Build) void {
 
     const shaders = b.createModule(.{ .root_source_file = compileShaders(b) });
 
-    const c_libs = [_][]const u8{ "xkbcommon", "pam", "freetype2", "harfbuzz", "fontconfig", "libsystemd" };
+    const c_libs = [_][]const u8{ "xkbcommon", "pam", "freetype2", "harfbuzz", "fontconfig", "libsystemd", "libpulse" };
     const translate_c = b.addTranslateC(.{
         .root_source_file = b.path("src/c.h"),
         .target = target,
