@@ -1,7 +1,8 @@
 const std = @import("std");
 const wayland = @import("wayland");
-const Client = @import("wl/Client.zig");
-const Surface = @import("Surface.zig");
+const Client = @import("../wl/Client.zig");
+const Surface = @import("../Surface.zig");
+const sys = @import("../sys.zig");
 
 const wl = wayland.client.wl;
 const zwlr = wayland.client.zwlr;
@@ -67,17 +68,17 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, prefix: []const u8, count: u32, i
         if (o.ready) break o;
     } else return error.NoOutput;
 
-    const start = Surface.monotonicNs();
+    const start = sys.monotonicNs();
     var i: u32 = 0;
     while (i < count) : (i += 1) {
         const target = start + @as(u64, i) * interval_ms * std.time.ns_per_ms;
-        const now = Surface.monotonicNs();
+        const now = sys.monotonicNs();
         if (target > now) {
             const wait = target - now;
             var ts: linux.timespec = .{ .sec = @intCast(wait / std.time.ns_per_s), .nsec = @intCast(wait % std.time.ns_per_s) };
             _ = linux.nanosleep(&ts, null);
         }
-        const t_ms = (Surface.monotonicNs() - start) / std.time.ns_per_ms;
+        const t_ms = (sys.monotonicNs() - start) / std.time.ns_per_ms;
         captureOne(gpa, io, client, shm, screencopy, output, prefix, i, t_ms, downscale) catch |err| std.log.err("capture {d}: {t}", .{ i, err });
     }
 }

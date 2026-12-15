@@ -1,5 +1,6 @@
 const std = @import("std");
 const Loop = @import("../Loop.zig");
+const Signals = @import("../Signals.zig");
 const Client = @import("../wl/Client.zig");
 const Context = @import("../gfx/Context.zig");
 const Surface = @import("../Surface.zig");
@@ -14,8 +15,8 @@ const Tray = @import("../bar/Tray.zig");
 const Osk = @import("../osk/Osk.zig");
 const VirtualKeyboard = @import("../wl/VirtualKeyboard.zig");
 const hyprland = @import("../compositor/hyprland.zig");
+const sys = @import("../sys.zig");
 
-const linux = std.os.linux;
 const Shell = @This();
 
 pub const Options = struct {
@@ -40,17 +41,14 @@ bar: ?*Bar = null,
 tray: ?*Tray = null,
 osk: Osk = .{},
 sleep_pending: bool = false,
-signal_fd: i32 = -1,
-signal_source: Loop.Source = undefined,
+signals: Signals = .{},
 test_timer: Loop.Timer = undefined,
 
 pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
-    var mask = linux.sigemptyset();
-    linux.sigaddset(&mask, .INT);
-    linux.sigaddset(&mask, .TERM);
-    _ = linux.sigprocmask(linux.SIG.BLOCK, &mask, null);
+    const mask = Signals.set(&.{ .INT, .TERM });
+    Signals.block(&mask);
 
-    const t0 = Surface.monotonicNs();
+    const t0 = sys.monotonicNs();
     var loop = try Loop.init();
     defer loop.deinit();
     const client = try Client.create(gpa);
@@ -75,17 +73,15 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
         shell.osk.releaseAll();
         k.destroy();
     };
-    locker.osk = &shell.osk;
+    locker.keys.osk = &shell.osk;
     locker.keyboard_changed = onKeyboardChanged;
     locker.listener = .{ .ctx = &shell, .locked = onLocked, .secure = onSecure, .released = onReleased, .unlocked = onUnlocked };
     client.listener = .{ .ctx = &shell, .output_added = onOutputAdded, .output_removed = onOutputRemoved };
 
     try shell.test_timer.init(&loop, onTestTimer);
     defer shell.test_timer.deinit(&loop);
-    shell.signal_fd = @intCast(linux.signalfd(-1, &mask, linux.SFD.CLOEXEC | linux.SFD.NONBLOCK));
-    defer _ = linux.close(shell.signal_fd);
-    shell.signal_source = .{ .ctx = &shell, .func = onSignal };
-    try loop.add(shell.signal_fd, Loop.readable, &shell.signal_source);
+    defer shell.signals.close();
+    try shell.signals.listen(&loop, &mask, .{ .ctx = &shell, .func = onSignal });
 
     try locker.prepareOutputs();
 
@@ -116,13 +112,24 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
     };
     defer if (shell.tray) |t| t.destroy();
 
-    shell.bar = Bar.create(gpa, &loop, client, &gfx, options.environ, locker.pointer_focus, &shell.osk, .{ .ctx = &shell, .lock = onBarLock }, shell.system_bus, shell.tray) catch |err| blk: {
+    shell.bar = Bar.create(.{
+        .gpa = gpa,
+        .loop = &loop,
+        .client = client,
+        .gfx = &gfx,
+        .environ = options.environ,
+        .pointer_focus = locker.pointer_focus,
+        .osk = &shell.osk,
+        .actions = .{ .ctx = &shell, .lock = onBarLock },
+        .system_bus = shell.system_bus,
+        .tray = shell.tray,
+    }) catch |err| blk: {
         std.log.err("bar unavailable: {t}", .{err});
         break :blk null;
     };
     defer if (shell.bar) |b| b.destroy();
 
-    std.log.info("mel-shell ready in {d:.0} ms", .{@as(f64, @floatFromInt(Surface.monotonicNs() - t0)) / std.time.ns_per_ms});
+    std.log.info("mel-shell ready in {d:.0} ms", .{@as(f64, @floatFromInt(sys.monotonicNs() - t0)) / std.time.ns_per_ms});
     try loop.run();
 
     if (locker.isLocked()) {
@@ -240,10 +247,8 @@ fn onTestTimer(timer: *Loop.Timer) void {
     shell.locker.forceUnlock();
 }
 
-fn onSignal(ctx: *anyopaque, _: u32) void {
+fn onSignal(ctx: *anyopaque, signal: u32) void {
     const shell: *Shell = @ptrCast(@alignCast(ctx));
-    var info: linux.signalfd_siginfo = undefined;
-    _ = linux.read(shell.signal_fd, @ptrCast(&info), @sizeOf(linux.signalfd_siginfo));
-    std.log.info("signal {d}, exiting", .{info.signo});
+    std.log.info("signal {d}, exiting", .{signal});
     shell.loop.stop();
 }

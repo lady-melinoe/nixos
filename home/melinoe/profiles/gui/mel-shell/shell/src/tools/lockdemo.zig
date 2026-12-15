@@ -1,22 +1,26 @@
 const std = @import("std");
 const wayland = @import("wayland");
-const Loop = @import("Loop.zig");
-const Client = @import("wl/Client.zig");
-const Context = @import("gfx/Context.zig");
-const Swapchain = @import("gfx/Swapchain.zig");
-const Surface = @import("Surface.zig");
-const Scene = @import("lock/Scene.zig");
-const hyprland = @import("compositor/hyprland.zig");
+const Loop = @import("../Loop.zig");
+const Signals = @import("../Signals.zig");
+const Client = @import("../wl/Client.zig");
+const Context = @import("../gfx/Context.zig");
+const Swapchain = @import("../gfx/Swapchain.zig");
+const Surface = @import("../Surface.zig");
+const Scene = @import("../lock/Scene.zig");
+const Locker = @import("../lock/Locker.zig");
+const anim = @import("../anim.zig");
+const hyprland = @import("../compositor/hyprland.zig");
+const sys = @import("../sys.zig");
 
 const ext = wayland.client.ext;
-const linux = std.os.linux;
 const ms = std.time.ns_per_ms;
 
-const close_ns: u64 = 1000 * ms;
-const flash_rise_ns: u64 = 280 * ms;
-const flash_dim_ns: u64 = 1320 * ms;
-const unlock_pause_ns: u64 = 1100 * ms;
-const open_ns: u64 = 2000 * ms;
+const timing: Locker.Timing = .{};
+const close_ns: u64 = timing.close_ms * ms;
+const flash_rise_ns: u64 = timing.flash_rise_ms * ms;
+const flash_dim_ns: u64 = timing.flash_dim_ms * ms;
+const unlock_pause_ns: u64 = timing.unlock_pause_ms * ms;
+const open_ns: u64 = timing.open_ms * ms;
 
 pub const Options = struct {
     wallpaper: []const u8,
@@ -54,22 +58,21 @@ const Demo = struct {
     done: bool = false,
     abort: bool = false,
     deadline: Loop.Timer = undefined,
-    signal_source: Loop.Source = undefined,
-    signal_fd: i32 = -1,
+    signals: Signals = .{},
 
     fn frameAt(demo: *const Demo, now: u64) struct { frame: Scene.Frame, end: bool } {
         const start = demo.locked_ns orelse return .{ .frame = .{ .progress = 0 }, .end = false };
         const t = now -| start;
         if (demo.abort) return .{ .frame = .{ .progress = 0 }, .end = true };
-        if (t < close_ns) return .{ .frame = .{ .progress = easeInOutCubic(ratio(t, close_ns)) }, .end = false };
+        if (t < close_ns) return .{ .frame = .{ .progress = anim.Ease.in_out_cubic.apply(ratio(t, close_ns)) }, .end = false };
         const flash = close_ns + demo.hold_ns;
         var frame: Scene.Frame = .{ .progress = 1, .reveal = 1 };
         if (t >= flash) {
             const f = t - flash;
             const glow: f32 = if (f < flash_rise_ns)
-                easeOutCubic(ratio(f, flash_rise_ns))
+                anim.Ease.out_cubic.apply(ratio(f, flash_rise_ns))
             else if (f < flash_rise_ns + flash_dim_ns)
-                1 - easeOutQuad(ratio(f - flash_rise_ns, flash_dim_ns))
+                1 - anim.Ease.out_quad.apply(ratio(f - flash_rise_ns, flash_dim_ns))
             else
                 0;
             frame.glow = glow;
@@ -78,7 +81,7 @@ const Demo = struct {
             if (t >= open_at) {
                 const o = t - open_at;
                 if (o >= open_ns) return .{ .frame = .{ .progress = 0 }, .end = true };
-                frame.progress = 1 - easeInOutCubic(ratio(o, open_ns));
+                frame.progress = 1 - anim.Ease.in_out_cubic.apply(ratio(o, open_ns));
             }
         }
         return .{ .frame = frame, .end = false };
@@ -133,7 +136,7 @@ const Demo = struct {
         switch (event) {
             .locked => {
                 std.log.info("locked", .{});
-                demo.locked_ns = Surface.monotonicNs();
+                demo.locked_ns = sys.monotonicNs();
                 for (demo.surfaces.items) |s| s.setAnimating(true);
             },
             .finished => {
@@ -150,11 +153,9 @@ const Demo = struct {
         demo.loop.stop();
     }
 
-    fn onSignal(ctx: *anyopaque, _: u32) void {
+    fn onSignal(ctx: *anyopaque, signal: u32) void {
         const demo: *Demo = @ptrCast(@alignCast(ctx));
-        var info: linux.signalfd_siginfo = undefined;
-        _ = linux.read(demo.signal_fd, @ptrCast(&info), @sizeOf(linux.signalfd_siginfo));
-        std.log.warn("signal {d}, unlocking", .{info.signo});
+        std.log.warn("signal {d}, unlocking", .{signal});
         demo.loop.stop();
     }
 };
@@ -163,24 +164,9 @@ fn ratio(t: u64, total: u64) f32 {
     return @min(1, @as(f32, @floatFromInt(t)) / @as(f32, @floatFromInt(total)));
 }
 
-fn easeInOutCubic(t: f32) f32 {
-    return if (t < 0.5) 4 * t * t * t else 1 - std.math.pow(f32, -2 * t + 2, 3) / 2;
-}
-
-fn easeOutCubic(t: f32) f32 {
-    return 1 - std.math.pow(f32, 1 - t, 3);
-}
-
-fn easeOutQuad(t: f32) f32 {
-    return 1 - (1 - t) * (1 - t);
-}
-
 pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
-    var mask = linux.sigemptyset();
-    linux.sigaddset(&mask, .INT);
-    linux.sigaddset(&mask, .TERM);
-    linux.sigaddset(&mask, .HUP);
-    _ = linux.sigprocmask(linux.SIG.BLOCK, &mask, null);
+    const mask = Signals.set(&.{ .INT, .TERM, .HUP });
+    Signals.block(&mask);
 
     var loop = try Loop.init();
     defer loop.deinit();
@@ -192,7 +178,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
     var gfx = try Context.init(gpa, .{ .validation = options.validation });
     defer gfx.deinit();
 
-    const t0 = Surface.monotonicNs();
+    const t0 = sys.monotonicNs();
     const scene = try Scene.init(gpa, io, &gfx, .{ .wallpaper = options.wallpaper, .glyph_dir = options.glyph_dir, .style = .{ .hdr_glow_gain = options.hdr_gain } });
     defer scene.deinit(gpa);
 
@@ -222,12 +208,10 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
         std.log.info("{s}: preparing {d}x{d} at scale {d} (logical {d}x{d})", .{ output.name, w, h, scale, output.logical_width, output.logical_height });
         try demo.prepared.append(gpa, .{ .output = output, .scene_output = try scene.prepare(gpa, w, h, scale) });
     }
-    std.log.info("scene ready in {d:.0} ms", .{@as(f64, @floatFromInt(Surface.monotonicNs() - t0)) / ms});
+    std.log.info("scene ready in {d:.0} ms", .{@as(f64, @floatFromInt(sys.monotonicNs() - t0)) / ms});
 
-    demo.signal_fd = @intCast(linux.signalfd(-1, &mask, linux.SFD.CLOEXEC | linux.SFD.NONBLOCK));
-    defer _ = linux.close(demo.signal_fd);
-    demo.signal_source = .{ .ctx = &demo, .func = Demo.onSignal };
-    try loop.add(demo.signal_fd, Loop.readable, &demo.signal_source);
+    defer demo.signals.close();
+    try demo.signals.listen(&loop, &mask, .{ .ctx = &demo, .func = Demo.onSignal });
 
     try demo.deadline.init(&loop, Demo.onDeadline);
     defer demo.deadline.deinit(&loop);

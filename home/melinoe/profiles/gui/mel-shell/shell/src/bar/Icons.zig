@@ -1,6 +1,6 @@
 const std = @import("std");
 const c = @import("c");
-const Status = @import("../lock/Status.zig");
+const sys = @import("../sys.zig");
 
 const RsvgHandle = opaque {};
 const RsvgRectangle = extern struct { x: f64, y: f64, width: f64, height: f64 };
@@ -106,7 +106,7 @@ fn configuredTheme(environ: *const std.process.Environ.Map, buf: []u8) ?[]const 
         std.fmt.bufPrintSentinel(&path_buf, "{s}/gtk-3.0/settings.ini", .{dir}, 0) catch return null
     else
         std.fmt.bufPrintSentinel(&path_buf, "{s}/.config/gtk-3.0/settings.ini", .{environ.get("HOME") orelse return null}, 0) catch return null;
-    const data = Status.readSmall(path, buf) orelse return null;
+    const data = sys.readSmall(path, buf) orelse return null;
     var lines = std.mem.tokenizeScalar(u8, data, '\n');
     while (lines.next()) |line| {
         const key = "gtk-icon-theme-name=";

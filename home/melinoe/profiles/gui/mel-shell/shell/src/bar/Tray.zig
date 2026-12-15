@@ -1,17 +1,22 @@
 const std = @import("std");
 const c = @import("c");
 const Bus = @import("../dbus/Bus.zig");
+const message = @import("../dbus/message.zig");
+const readString = message.readString;
+const readBool = message.readBool;
+const readInt = message.readInt;
+const enter = message.enter;
+const leave = message.leave;
 const Icons = @import("Icons.zig");
+const Menu = @import("Menu.zig");
 
 const Tray = @This();
 
 const watcher_name = "org.kde.StatusNotifierWatcher";
 const watcher_path = "/StatusNotifierWatcher";
 const item_iface = "org.kde.StatusNotifierItem";
-const menu_iface = "com.canonical.dbusmenu";
 const default_path = "/StatusNotifierItem";
 const max_items = 24;
-const max_entries = 200;
 const pixmap_target = 36;
 
 const introspection =
@@ -42,7 +47,7 @@ const introspection =
 pub const Listener = struct {
     ctx: *anyopaque,
     changed: *const fn (ctx: *anyopaque) void,
-    menu: *const fn (ctx: *anyopaque, serial: u32) void,
+    menu_ready: *const fn (ctx: *anyopaque, serial: u32) void,
 };
 
 pub const Item = struct {
@@ -76,19 +81,6 @@ pub const Item = struct {
     }
 };
 
-pub const Toggle = enum { none, off, on };
-
-pub const Entry = struct {
-    id: i32,
-    depth: u8,
-    label: []u8,
-    enabled: bool = true,
-    separator: bool = false,
-    submenu: bool = false,
-    expanded: bool = false,
-    toggle: Toggle = .none,
-};
-
 gpa: std.mem.Allocator,
 bus: *Bus,
 environ: *const std.process.Environ.Map,
@@ -98,11 +90,7 @@ owners: ?*c.sd_bus_slot = null,
 items: std.ArrayList(*Item) = .empty,
 serial: u32 = 0,
 
-menu_serial: ?u32 = null,
-menu_match: ?*c.sd_bus_slot = null,
-menu_pending: ?*c.sd_bus_slot = null,
-entries: std.ArrayList(Entry) = .empty,
-expanded: std.ArrayList(i32) = .empty,
+menu: Menu = .{},
 
 pub fn create(gpa: std.mem.Allocator, bus: *Bus, environ: *const std.process.Environ.Map) !*Tray {
     const tray = try gpa.create(Tray);
@@ -118,11 +106,9 @@ pub fn create(gpa: std.mem.Allocator, bus: *Bus, environ: *const std.process.Env
 }
 
 pub fn destroy(tray: *Tray) void {
-    tray.closeMenu();
+    tray.menu.deinit(tray);
     for (tray.items.items) |item| item.destroy();
     tray.items.deinit(tray.gpa);
-    tray.entries.deinit(tray.gpa);
-    tray.expanded.deinit(tray.gpa);
     _ = c.sd_bus_release_name(tray.bus.bus, watcher_name);
     if (tray.owners) |s| _ = c.sd_bus_slot_unref(s);
     if (tray.object) |s| _ = c.sd_bus_slot_unref(s);
@@ -174,7 +160,7 @@ fn remove(tray: *Tray, index: usize) void {
     if (std.fmt.bufPrintSentinel(&buf, "{s}{s}", .{ item.service, item.path }, 0)) |id| {
         _ = c.sd_bus_emit_signal(tray.bus.bus, watcher_path, watcher_name, "StatusNotifierItemUnregistered", "s", id.ptr);
     } else |_| {}
-    if (tray.menu_serial == item.serial) tray.closeMenu();
+    if (tray.menu.serial == item.serial) tray.menu.close(tray);
     item.destroy();
 }
 
@@ -182,32 +168,6 @@ fn refresh(tray: *Tray, item: *Item) void {
     if (item.pending) |s| _ = c.sd_bus_slot_unref(s);
     item.pending = null;
     _ = c.sd_bus_call_method_async(tray.bus.bus, &item.pending, item.service.ptr, item.path.ptr, "org.freedesktop.DBus.Properties", "GetAll", onProperties, item, "s", item_iface);
-}
-
-fn readString(m: *c.sd_bus_message, kind: u8) []const u8 {
-    var s: [*c]const u8 = null;
-    if (c.sd_bus_message_read_basic(m, kind, @ptrCast(&s)) <= 0) return "";
-    return std.mem.span(s);
-}
-
-fn enter(m: *c.sd_bus_message, kind: u8, contents: [*c]const u8) bool {
-    return c.sd_bus_message_enter_container(m, kind, contents) > 0;
-}
-
-fn leave(m: *c.sd_bus_message) void {
-    _ = c.sd_bus_message_exit_container(m);
-}
-
-fn readBool(m: *c.sd_bus_message) bool {
-    var v: c_int = 0;
-    _ = c.sd_bus_message_read_basic(m, 'b', &v);
-    return v != 0;
-}
-
-fn readInt(m: *c.sd_bus_message) i32 {
-    var v: i32 = 0;
-    _ = c.sd_bus_message_read_basic(m, 'i', &v);
-    return v;
 }
 
 const Pixmap = struct { width: u32 = 0, height: u32 = 0, data: []const u8 = "" };
@@ -288,10 +248,10 @@ fn replace(gpa: std.mem.Allocator, slot: *[]u8, value: []const u8) void {
     slot.* = next;
 }
 
-fn onProperties(message: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_error) callconv(.c) c_int {
+fn onProperties(raw: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_error) callconv(.c) c_int {
     const item: *Item = @ptrCast(@alignCast(userdata));
     const tray = item.tray;
-    const m = message orelse return 0;
+    const m = raw orelse return 0;
     if (c.sd_bus_message_is_method_error(m, null) > 0) {
         std.log.warn("tray: {s} did not return its properties", .{item.service});
         return 0;
@@ -347,12 +307,12 @@ fn onItemSignal(_: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_er
     return 0;
 }
 
-fn onOwnerChanged(message: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_error) callconv(.c) c_int {
+fn onOwnerChanged(raw: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_error) callconv(.c) c_int {
     const tray: *Tray = @ptrCast(@alignCast(userdata));
     var name: [*c]const u8 = null;
     var old: [*c]const u8 = null;
     var new: [*c]const u8 = null;
-    if (c.sd_bus_message_read(message, "sss", &name, &old, &new) < 0 or new[0] != 0) return 0;
+    if (c.sd_bus_message_read(raw, "sss", &name, &old, &new) < 0 or new[0] != 0) return 0;
     var i: usize = tray.items.items.len;
     var changed = false;
     while (i > 0) {
@@ -390,9 +350,9 @@ fn appendProperty(tray: *Tray, reply: *c.sd_bus_message, property: []const u8) b
     return true;
 }
 
-fn onWatcher(message: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_error) callconv(.c) c_int {
+fn onWatcher(raw: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_error) callconv(.c) c_int {
     const tray: *Tray = @ptrCast(@alignCast(userdata));
-    const m = message orelse return 0;
+    const m = raw orelse return 0;
     if (c.sd_bus_message_is_method_call(m, watcher_name, "RegisterStatusNotifierItem") > 0) {
         const argument = readString(m, 's');
         const sender = c.sd_bus_message_get_sender(m) orelse return 0;
@@ -434,7 +394,7 @@ fn call(tray: *Tray, item: *Item, method: [*:0]const u8, x: i32, y: i32) void {
     _ = c.sd_bus_call_method_async(tray.bus.bus, null, item.service.ptr, item.path.ptr, item_iface, method, ignore, null, "ii", x, y);
 }
 
-fn ignore(_: ?*c.sd_bus_message, _: ?*anyopaque, _: [*c]c.sd_bus_error) callconv(.c) c_int {
+pub fn ignore(_: ?*c.sd_bus_message, _: ?*anyopaque, _: [*c]c.sd_bus_error) callconv(.c) c_int {
     return 0;
 }
 
@@ -452,174 +412,4 @@ pub fn contextMenu(tray: *Tray, item: *Item, x: i32, y: i32) void {
 
 pub fn scroll(tray: *Tray, item: *Item, delta: i32) void {
     _ = c.sd_bus_call_method_async(tray.bus.bus, null, item.service.ptr, item.path.ptr, item_iface, "Scroll", ignore, null, "is", delta, "vertical");
-}
-
-pub fn openMenu(tray: *Tray, item: *Item) void {
-    tray.closeMenu();
-    tray.menu_serial = item.serial;
-    _ = c.sd_bus_match_signal(tray.bus.bus, &tray.menu_match, item.service.ptr, item.menu_path.ptr, menu_iface, "LayoutUpdated", onLayoutUpdated, tray);
-    tray.aboutToShow(item, 0);
-    tray.fetchLayout(item);
-}
-
-pub fn closeMenu(tray: *Tray) void {
-    tray.menu_serial = null;
-    if (tray.menu_match) |s| _ = c.sd_bus_slot_unref(s);
-    if (tray.menu_pending) |s| _ = c.sd_bus_slot_unref(s);
-    tray.menu_match = null;
-    tray.menu_pending = null;
-    tray.clearEntries();
-    tray.expanded.clearRetainingCapacity();
-}
-
-fn clearEntries(tray: *Tray) void {
-    for (tray.entries.items) |entry| tray.gpa.free(entry.label);
-    tray.entries.clearRetainingCapacity();
-}
-
-fn aboutToShow(tray: *Tray, item: *Item, id: i32) void {
-    _ = c.sd_bus_call_method_async(tray.bus.bus, null, item.service.ptr, item.menu_path.ptr, menu_iface, "AboutToShow", ignore, null, "i", id);
-}
-
-fn fetchLayout(tray: *Tray, item: *Item) void {
-    if (tray.menu_pending) |s| _ = c.sd_bus_slot_unref(s);
-    tray.menu_pending = null;
-    _ = c.sd_bus_call_method_async(tray.bus.bus, &tray.menu_pending, item.service.ptr, item.menu_path.ptr, menu_iface, "GetLayout", onLayout, tray, "iias", @as(c_int, 0), @as(c_int, -1), @as(c_int, 0));
-}
-
-fn onLayoutUpdated(_: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_error) callconv(.c) c_int {
-    const tray: *Tray = @ptrCast(@alignCast(userdata));
-    const serial = tray.menu_serial orelse return 0;
-    if (tray.find(serial)) |item| tray.fetchLayout(item);
-    return 0;
-}
-
-pub fn toggleSubmenu(tray: *Tray, id: i32) void {
-    const serial = tray.menu_serial orelse return;
-    const item = tray.find(serial) orelse return;
-    const target = for (tray.entries.items) |e| {
-        if (e.id == id) break e;
-    } else return;
-    var keep: usize = 0;
-    for (tray.expanded.items) |open| {
-        for (tray.entries.items) |e| if (e.id == open and e.depth < target.depth) {
-            tray.expanded.items[keep] = open;
-            keep += 1;
-        };
-    }
-    tray.expanded.shrinkRetainingCapacity(keep);
-    if (!target.expanded) {
-        tray.expanded.append(tray.gpa, id) catch return;
-        tray.aboutToShow(item, id);
-    }
-    for (tray.entries.items) |*e| e.expanded = std.mem.indexOfScalar(i32, tray.expanded.items, e.id) != null;
-    tray.fetchLayout(item);
-}
-
-pub fn click(tray: *Tray, id: i32) void {
-    const serial = tray.menu_serial orelse return;
-    const item = tray.find(serial) orelse return;
-    const now: u32 = @truncate(@as(u64, @intCast(c.time(null))));
-    _ = c.sd_bus_call_method_async(tray.bus.bus, null, item.service.ptr, item.menu_path.ptr, menu_iface, "Event", ignore, null, "isvu", id, "clicked", "i", @as(c_int, 0), now);
-}
-
-fn mnemonics(gpa: std.mem.Allocator, raw: []const u8) ![]u8 {
-    var out: std.ArrayList(u8) = .empty;
-    errdefer out.deinit(gpa);
-    var i: usize = 0;
-    while (i < raw.len) : (i += 1) {
-        if (raw[i] == '_') {
-            if (i + 1 < raw.len and raw[i + 1] == '_') i += 1 else continue;
-        }
-        try out.append(gpa, if (raw[i] == '\n') ' ' else raw[i]);
-    }
-    return out.toOwnedSlice(gpa);
-}
-
-const Node = struct {
-    label: []const u8 = "",
-    kind: []const u8 = "",
-    toggle_type: []const u8 = "",
-    children: []const u8 = "",
-    toggle_state: i32 = 0,
-    enabled: bool = true,
-    visible: bool = true,
-};
-
-fn readEntryProperty(m: *c.sd_bus_message, key: []const u8, node: *Node) void {
-    var kind: u8 = 0;
-    var contents: [*c]const u8 = null;
-    if (c.sd_bus_message_peek_type(m, &kind, &contents) <= 0) return;
-    const signature = std.mem.span(contents);
-    if (!enter(m, 'v', contents)) return;
-    defer leave(m);
-    const eql = std.mem.eql;
-    if (eql(u8, signature, "s")) {
-        const v = readString(m, 's');
-        if (eql(u8, key, "label")) node.label = v;
-        if (eql(u8, key, "type")) node.kind = v;
-        if (eql(u8, key, "toggle-type")) node.toggle_type = v;
-        if (eql(u8, key, "children-display")) node.children = v;
-    } else if (eql(u8, signature, "b")) {
-        const v = readBool(m);
-        if (eql(u8, key, "enabled")) node.enabled = v;
-        if (eql(u8, key, "visible")) node.visible = v;
-    } else if (eql(u8, signature, "i")) {
-        const v = readInt(m);
-        if (eql(u8, key, "toggle-state")) node.toggle_state = v;
-    } else _ = c.sd_bus_message_skip(m, contents);
-}
-
-fn readNode(tray: *Tray, m: *c.sd_bus_message, depth: u8, shown: bool) void {
-    if (!enter(m, 'r', "ia{sv}av")) return;
-    defer leave(m);
-    const id = readInt(m);
-    var node: Node = .{};
-    if (enter(m, 'a', "{sv}")) {
-        while (enter(m, 'e', "sv")) {
-            const key = readString(m, 's');
-            readEntryProperty(m, key, &node);
-            leave(m);
-        }
-        leave(m);
-    }
-    const root = depth == 0;
-    const submenu = std.mem.eql(u8, node.children, "submenu");
-    const expanded = std.mem.indexOfScalar(i32, tray.expanded.items, id) != null;
-    if (!root and shown and node.visible and tray.entries.items.len < max_entries) {
-        const label = mnemonics(tray.gpa, node.label) catch return;
-        tray.entries.append(tray.gpa, .{
-            .id = id,
-            .depth = depth - 1,
-            .label = label,
-            .enabled = node.enabled,
-            .separator = std.mem.eql(u8, node.kind, "separator"),
-            .submenu = submenu,
-            .expanded = expanded,
-            .toggle = if (node.toggle_type.len == 0) .none else if (node.toggle_state == 1) .on else .off,
-        }) catch return tray.gpa.free(label);
-    }
-    const descend = root or (shown and node.visible and submenu and expanded);
-    if (!enter(m, 'a', "v")) return;
-    defer leave(m);
-    while (enter(m, 'v', "(ia{sv}av)")) {
-        if (depth < 6) tray.readNode(m, depth + 1, descend) else _ = c.sd_bus_message_skip(m, "(ia{sv}av)");
-        leave(m);
-    }
-}
-
-fn onLayout(message: ?*c.sd_bus_message, userdata: ?*anyopaque, _: [*c]c.sd_bus_error) callconv(.c) c_int {
-    const tray: *Tray = @ptrCast(@alignCast(userdata));
-    const m = message orelse return 0;
-    const serial = tray.menu_serial orelse return 0;
-    if (c.sd_bus_message_is_method_error(m, null) > 0) {
-        std.log.warn("tray: menu could not be read", .{});
-        return 0;
-    }
-    var revision: u32 = 0;
-    if (c.sd_bus_message_read_basic(m, 'u', &revision) <= 0) return 0;
-    tray.clearEntries();
-    tray.readNode(m, 0, true);
-    if (tray.listener) |l| l.menu(l.ctx, serial);
-    return 0;
 }

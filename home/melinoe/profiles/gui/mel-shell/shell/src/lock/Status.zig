@@ -6,8 +6,9 @@ const Context = @import("../gfx/Context.zig");
 const Pass = @import("../gfx/Pass.zig");
 const Texture = @import("../gfx/Texture.zig");
 const Fonts = @import("../text/Fonts.zig");
+const samplers = @import("../gfx/sampler.zig");
+const sys = @import("../sys.zig");
 
-const linux = std.os.linux;
 const Status = @This();
 
 pub const Style = struct {
@@ -54,33 +55,17 @@ pass: Pass,
 pub fn init(gpa: std.mem.Allocator, ctx: *const Context, format: vk.Format, style: Style) !Status {
     var fonts = try Fonts.init(style.family);
     errdefer fonts.deinit();
-    const sampler = try ctx.device.createSampler(&.{
-        .mag_filter = .linear,
-        .min_filter = .linear,
-        .mipmap_mode = .nearest,
-        .address_mode_u = .clamp_to_edge,
-        .address_mode_v = .clamp_to_edge,
-        .address_mode_w = .clamp_to_edge,
-        .mip_lod_bias = 0,
-        .anisotropy_enable = .false,
-        .max_anisotropy = 1,
-        .compare_enable = .false,
-        .compare_op = .always,
-        .min_lod = 0,
-        .max_lod = 0,
-        .border_color = .float_transparent_black,
-        .unnormalized_coordinates = .false,
-    }, null);
-    errdefer ctx.device.destroySampler(sampler, null);
+    const linear = try samplers.create(ctx, .linear, .nearest, 0);
+    errdefer ctx.device.destroySampler(linear, null);
     const pass = try Pass.init(ctx, .{
         .vertex = shaders.quad_vert,
         .fragment = shaders.fragment("text") orelse return error.MissingShader,
         .format = format,
         .textures = 1,
-        .sampler = sampler,
+        .sampler = linear,
         .blend = .premultiplied,
     });
-    return .{ .gpa = gpa, .ctx = ctx, .style = style, .fonts = fonts, .sampler = sampler, .pass = pass };
+    return .{ .gpa = gpa, .ctx = ctx, .style = style, .fonts = fonts, .sampler = linear, .pass = pass };
 }
 
 pub fn deinit(status: *Status) void {
@@ -110,48 +95,17 @@ pub const Content = struct {
 
 pub fn read() Content {
     var content: Content = .{};
-    var tm: c.struct_tm = undefined;
-    const now = c.time(null);
-    if (c.localtime_r(&now, &tm) != null) {
-        const h12: c_int = @mod(tm.tm_hour + 11, 12) + 1;
-        const ap = if (tm.tm_hour < 12) "AM" else "PM";
-        const text = std.fmt.bufPrint(&content.clock, "{d:0>2}:{d:0>2} {s}", .{ @as(u32, @intCast(h12)), @as(u32, @intCast(tm.tm_min)), ap }) catch "";
-        content.clock_len = text.len;
+    if (sys.localTime()) |tm| {
+        if (sys.clockText(tm, &content.clock)) |text| content.clock_len = text.len else |_| {}
     }
-    for ([_][]const u8{ "BAT0", "BAT1", "BAT2" }) |name| {
-        var path_buf: [96]u8 = undefined;
-        var cap_buf: [16]u8 = undefined;
-        var status_buf: [32]u8 = undefined;
-        const cap_path = pathZ(&path_buf, name, "capacity") orelse continue;
-        const cap_text = readSmall(cap_path, &cap_buf) orelse continue;
-        const pct = std.fmt.parseInt(u32, std.mem.trim(u8, cap_text, " \n"), 10) catch continue;
-        const status_path = pathZ(&path_buf, name, "status") orelse continue;
-        const state = std.mem.trim(u8, readSmall(status_path, &status_buf) orelse "", " \n");
-        const charging = std.mem.eql(u8, state, "Charging") or std.mem.eql(u8, state, "Not charging");
-        const icon: []const u8 = if (charging) "\u{f0e7}" else if (pct > 90) "\u{f240}" else if (pct > 60) "\u{f241}" else if (pct > 30) "\u{f242}" else if (pct > 10) "\u{f243}" else "\u{f244}";
+    if (sys.battery()) |b| {
         var buf: [32]u8 = undefined;
-        const text = std.fmt.bufPrint(&buf, "{d}% {s}", .{ pct, icon }) catch continue;
-        content.battery = buf;
-        content.battery_len = text.len;
-        break;
+        if (std.fmt.bufPrint(&buf, "{d}% {s}", .{ b.percent, b.icon() })) |text| {
+            content.battery = buf;
+            content.battery_len = text.len;
+        } else |_| {}
     }
     return content;
-}
-
-fn pathZ(buf: []u8, name: []const u8, file: []const u8) ?[:0]const u8 {
-    const s = std.fmt.bufPrint(buf[0 .. buf.len - 1], "/sys/class/power_supply/{s}/{s}", .{ name, file }) catch return null;
-    buf[s.len] = 0;
-    return buf[0..s.len :0];
-}
-
-pub fn readSmall(path: [:0]const u8, buf: []u8) ?[]const u8 {
-    const rc = linux.open(path, .{ .ACCMODE = .RDONLY, .CLOEXEC = true }, 0);
-    if (linux.errno(rc) != .SUCCESS) return null;
-    const fd: i32 = @intCast(rc);
-    defer _ = linux.close(fd);
-    const n = linux.read(fd, buf.ptr, buf.len);
-    if (linux.errno(n) != .SUCCESS) return null;
-    return buf[0..n];
 }
 
 pub fn update(status: *Status, out: *Output, content: *const Content, scale: f32) !bool {

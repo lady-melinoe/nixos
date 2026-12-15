@@ -1,14 +1,15 @@
 const std = @import("std");
-const Context = @import("gfx/Context.zig");
-const Pass = @import("gfx/Pass.zig");
-const Texture = @import("gfx/Texture.zig");
-const Still = @import("gfx/Still.zig");
-const Scene = @import("lock/Scene.zig");
-const Status = @import("lock/Status.zig");
-const Surface = @import("Surface.zig");
+const Context = @import("../gfx/Context.zig");
+const Pass = @import("../gfx/Pass.zig");
+const Texture = @import("../gfx/Texture.zig");
+const Still = @import("../gfx/Still.zig");
+const Scene = @import("../lock/Scene.zig");
+const Status = @import("../lock/Status.zig");
+const Surface = @import("../Surface.zig");
+const sys = @import("../sys.zig");
 
 fn lap(t: *u64) u64 {
-    const now = Surface.monotonicNs();
+    const now = sys.monotonicNs();
     defer t.* = now;
     return now - t.*;
 }
@@ -30,7 +31,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, arena: std.mem.Allocator, args: A
     var ctx = try Context.init(gpa, .{ .validation = args.validation });
     defer ctx.deinit();
 
-    var t0 = Surface.monotonicNs();
+    var t0 = sys.monotonicNs();
     const scene = try Scene.init(gpa, io, &ctx, .{ .wallpaper = args.wallpaper, .glyph_dir = args.glyph_dir, .style = .{ .hdr_glow_gain = args.hdr_gain } });
     defer scene.deinit(gpa);
     const t_init = lap(&t0);

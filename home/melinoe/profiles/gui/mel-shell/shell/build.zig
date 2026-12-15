@@ -2,7 +2,7 @@ const std = @import("std");
 const Scanner = @import("wayland").Scanner;
 
 const vertex_shaders = [_][]const u8{ "fullscreen", "stamp", "quad" };
-const fragment_shaders = [_][]const u8{ "test", "panel", "stamp", "lock/bg", "lock/blur", "lock/etch", "lock/grad", "lock/offsets", "lock/frost", "text", "image" };
+const fragment_shaders = [_][]const u8{ "test", "stamp", "lock/bg", "lock/blur", "lock/etch", "lock/grad", "lock/offsets", "lock/frost", "text", "image" };
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});

@@ -3,6 +3,7 @@ const Canvas = @import("../gfx/Canvas.zig");
 const Fonts = @import("../text/Fonts.zig");
 const Surface = @import("../Surface.zig");
 const Texture = @import("../gfx/Texture.zig");
+const theme = @import("theme.zig");
 
 const Popup = @This();
 const Rgb = Canvas.Rgb;
@@ -26,10 +27,8 @@ const mark_width = 18;
 const max_width = 420;
 
 const Style = struct { bg: Rgb, fg: Rgb, dim: Rgb, size: f32 };
-const menu_style: Style = .{ .bg = .{ 0x24, 0x08, 0x44 }, .fg = .{ 0xE8, 0xE0, 0xFF }, .dim = .{ 0x80, 0x70, 0xA0 }, .size = 13 };
-const tip_style: Style = .{ .bg = .{ 0x1e, 0x1e, 0x2e }, .fg = .{ 0xcd, 0xd6, 0xf4 }, .dim = .{ 0xcd, 0xd6, 0xf4 }, .size = 16 };
-const accent: Rgb = .{ 0xAC, 0x70, 0xFF };
-const dark: Rgb = .{ 0x2A, 0x2A, 0x2E };
+const menu_style: Style = .{ .bg = theme.bg, .fg = theme.light, .dim = theme.muted, .size = 13 };
+const tip_style: Style = .{ .bg = theme.tip_bg, .fg = theme.tip_fg, .dim = theme.tip_fg, .size = 16 };
 
 kind: Kind,
 arena: std.heap.ArenaAllocator,
@@ -89,10 +88,10 @@ pub fn hasGaps(popup: *const Popup) bool {
 }
 
 fn frame(canvas: Canvas, top: f32, w: f32, h: f32) void {
-    canvas.fillRect(0, top, w + 1, 1, accent);
-    canvas.fillRect(0, top + h - 1, w + 1, 1, accent);
-    canvas.fillRect(0, top, 1, h, accent);
-    canvas.fillRect(w - 1, top, 1, h, accent);
+    canvas.fillRect(0, top, w + 1, 1, theme.lavender);
+    canvas.fillRect(0, top + h - 1, w + 1, 1, theme.lavender);
+    canvas.fillRect(0, top, 1, h, theme.lavender);
+    canvas.fillRect(w - 1, top, 1, h, theme.lavender);
 }
 
 pub fn render(popup: *const Popup, gpa: std.mem.Allocator, fonts: *Fonts, canvas: Canvas) !void {
@@ -110,11 +109,11 @@ pub fn render(popup: *const Popup, gpa: std.mem.Allocator, fonts: *Fonts, canvas
             canvas.clearRect(0, top, w + 1, rh);
             box = top + rh;
         } else if (row.kind == .separator) {
-            canvas.fillRect(0, top, w + 1, rh, accent);
+            canvas.fillRect(0, top, w + 1, rh, theme.lavender);
         } else {
             const hovered = popup.hover == i;
-            if (hovered) canvas.fillRect(0, top, w + 1, rh, accent);
-            const color = if (hovered) dark else if (row.enabled) s.fg else s.dim;
+            if (hovered) canvas.fillRect(0, top, w + 1, rh, theme.lavender);
+            const color = if (hovered) theme.dark else if (row.enabled) s.fg else s.dim;
             var x: f32 = pad;
             if (row.mark != .none) {
                 const glyph = switch (row.mark) {

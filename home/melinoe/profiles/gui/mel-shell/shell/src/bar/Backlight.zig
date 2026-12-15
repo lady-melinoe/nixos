@@ -1,6 +1,6 @@
 const std = @import("std");
 const Loop = @import("../Loop.zig");
-const Status = @import("../lock/Status.zig");
+const sys = @import("../sys.zig");
 
 const linux = std.os.linux;
 const Backlight = @This();
@@ -67,9 +67,7 @@ fn value(light: *const Backlight, file: []const u8) ?u64 {
     var path: [160]u8 = undefined;
     const p = std.fmt.bufPrint(path[0 .. path.len - 1], "/sys/class/backlight/{s}/{s}", .{ light.name[0..light.name_len], file }) catch return null;
     path[p.len] = 0;
-    var buf: [32]u8 = undefined;
-    const data = Status.readSmall(path[0..p.len :0], &buf) orelse return null;
-    return std.fmt.parseInt(u64, std.mem.trim(u8, data, " \n"), 10) catch null;
+    return sys.readNumber(path[0..p.len :0]);
 }
 
 fn read(light: *Backlight) void {

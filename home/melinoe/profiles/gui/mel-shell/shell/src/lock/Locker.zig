@@ -15,7 +15,10 @@ const PointerFocus = @import("../wl/PointerFocus.zig");
 const anim = @import("../anim.zig");
 const Osk = @import("../osk/Osk.zig");
 const Board = @import("../osk/Board.zig");
-const layout = @import("layout.zig");
+const geometry = @import("geometry.zig");
+const Keypad = @import("Keypad.zig");
+const Password = @import("Password.zig");
+const sys = @import("../sys.zig");
 
 const ext = wayland.client.ext;
 
@@ -95,20 +98,13 @@ refocus_timer: Loop.Timer = undefined,
 refocus_output: ?*Client.Output = null,
 tap_timer: Loop.Timer = undefined,
 tap_fired: bool = false,
-board: ?Board = null,
-own_osk: Osk = .{},
-osk: *Osk = undefined,
+keys: Keypad = .{},
 keyboard_changed: ?*const fn (ctx: *anyopaque) void = null,
-slide: anim.Anim = .{},
 element_taps: u8 = 0,
 element_timer: Loop.Timer = undefined,
-key_timer: Loop.Timer = undefined,
-repeat_id: ?i32 = null,
-repeat_event: Keyboard.Event = undefined,
 auth: *Auth,
 
-password: [512]u8 = @splat(0),
-password_len: usize = 0,
+password: Password = .{},
 key_count: u32 = 0,
 locked_out: bool = false,
 caps_on: bool = false,
@@ -142,7 +138,6 @@ pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const 
         .status = try Status.init(gpa, gfx, Scene.default_output_format, .{}),
     };
     errdefer locker.status.deinit();
-    locker.osk = &locker.own_osk;
     try locker.status_timer.init(loop, statusTick);
     locker.auth = try Auth.create(gpa, loop, .{ .ctx = locker, .finished = authFinished, .error_message = authErrorMessage });
     try locker.unlock_timer.init(loop, deferredUnlock);
@@ -151,7 +146,7 @@ pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const 
     try locker.refocus_timer.init(loop, refocusNow);
     try locker.tap_timer.init(loop, tapHold);
     try locker.element_timer.init(loop, elementTapsExpired);
-    try locker.key_timer.init(loop, keyRepeat);
+    try locker.keys.init(loop);
     locker.pointer_focus = PointerFocus.create(gpa, client) catch |err| blk: {
         std.log.warn("pointer tracking unavailable: {t}", .{err});
         break :blk null;
@@ -170,7 +165,6 @@ pub fn destroy(locker: *Locker) void {
         p.status.destroy(locker.gfx);
         p.board.destroy(locker.gfx);
     }
-    if (locker.board) |*b| b.deinit();
     locker.status.deinit();
     locker.prepared.deinit(locker.gpa);
     locker.surfaces.deinit(locker.gpa);
@@ -183,10 +177,10 @@ pub fn destroy(locker: *Locker) void {
     locker.refocus_timer.deinit(locker.loop);
     locker.tap_timer.deinit(locker.loop);
     locker.element_timer.deinit(locker.loop);
-    locker.key_timer.deinit(locker.loop);
+    locker.keys.deinit(locker.loop);
     if (locker.pointer_focus) |pf| pf.destroy();
     locker.status_timer.deinit(locker.loop);
-    locker.clearPassword();
+    locker.password.clear();
     locker.gpa.destroy(locker);
 }
 
@@ -226,14 +220,10 @@ pub fn lockNow(locker: *Locker, mode: Mode) !void {
     const manager = locker.client.session_lock orelse return error.NoSessionLock;
     const reopening = locker.phase == .opening;
     try locker.prepareOutputs();
-    locker.clearPassword();
+    locker.password.clear();
     locker.key_count = 0;
     locker.element_taps = 0;
-    locker.osk.releaseAll();
-    locker.stopRepeat();
-    if (locker.osk.open and !locker.ensureBoard()) locker.osk.open = false;
-    locker.slide.set(if (locker.osk.open) 1 else 0);
-    if (locker.board) |*b| b.version +%= 1;
+    locker.keys.prepare();
     locker.glow.set(0);
     locker.star_glow.set(0);
     locker.reveal.set(0);
@@ -391,7 +381,7 @@ fn finishUnlock(locker: *Locker) void {
     locker.shown = false;
     locker.status_timer.disarm();
     locker.stopFingerprint();
-    locker.clearPassword();
+    locker.password.clear();
     if (locker.listener) |l| l.unlocked(l.ctx);
 }
 
@@ -401,7 +391,7 @@ fn lockListener(_: *ext.SessionLockV1, event: ext.SessionLockV1.Event, locker: *
             locker.locked_confirmed = true;
             locker.shown = true;
             if (locker.phase == .closing and locker.progress.value < 1) {
-                const now = Surface.monotonicNs();
+                const now = sys.monotonicNs();
                 const remaining = 1 - locker.progress.value;
                 locker.progress.run(now, &.{.{ .to = 1, .ms = @intFromFloat(@as(f32, @floatFromInt(locker.timing.close_ms)) * remaining), .ease = .in_out_cubic }});
             }
@@ -432,7 +422,7 @@ fn kick(locker: *Locker) void {
 
 fn beginRelease(locker: *Locker) void {
     if (locker.overlays.items.len == 0) {
-        locker.startOpening(Surface.monotonicNs());
+        locker.startOpening(sys.monotonicNs());
         return;
     }
     locker.phase = .releasing;
@@ -463,37 +453,31 @@ fn completeRelease(locker: *Locker) void {
     if (locker.phase != .releasing) return;
     locker.release_deadline.disarm();
     locker.releaseLock();
-    locker.startOpening(Surface.monotonicNs());
-}
-
-const gap_step: f32 = 10;
-
-fn snapGap(gap: f32, opening: bool) f32 {
-    if (gap <= 0 and !opening) return 0;
-    return (@floor(@max(gap, 0) / gap_step) + 1) * gap_step;
+    locker.startOpening(sys.monotonicNs());
 }
 
 const tap_hold_ms = 100;
 
-fn lockSurfaceFor(locker: *Locker, wl_surface: *wayland.client.wl.Surface) ?*Surface {
+pub fn lockSurfaceFor(locker: *Locker, wl_surface: *wayland.client.wl.Surface) ?*Surface {
     for (locker.surfaces.items) |s| if (s.surface.wl_surface == wl_surface) return s.surface;
     return null;
 }
 
+fn tappable(locker: *Locker, wl_surface: *wayland.client.wl.Surface) ?[2]u32 {
+    if (locker.phase != .locked or locker.progress.value < 1) return null;
+    const surface = locker.lockSurfaceFor(wl_surface) orelse return null;
+    return .{ surface.logical_width, surface.logical_height };
+}
+
 fn centreHit(locker: *Locker, wl_surface: *wayland.client.wl.Surface, start: [2]f64, pos: [2]f64) bool {
-    if (locker.phase != .locked or locker.progress.value < 1) return false;
-    const surface = locker.lockSurfaceFor(wl_surface) orelse return false;
-    const cx = @as(f64, @floatFromInt(surface.logical_width)) / 2;
-    const cy = @as(f64, @floatFromInt(surface.logical_height)) / 2;
-    if (@abs(start[0] - cx) > 50 or @abs(start[1] - cy) > 50) return false;
-    return inCentrePentagon(pos[0] - cx, cy - pos[1]);
+    return geometry.centreHit(locker.tappable(wl_surface) orelse return false, start, pos);
 }
 
 fn centreTapped(locker: *Locker) void {
     if (locker.tap_fired) return;
     locker.tap_fired = true;
     locker.tap_timer.disarm();
-    locker.startFingerprint(Surface.monotonicNs());
+    locker.startFingerprint(sys.monotonicNs());
     locker.kick();
 }
 
@@ -512,15 +496,7 @@ fn onRelease(ctx: *anyopaque, wl_surface: *wayland.client.wl.Surface, start: [2]
 }
 
 fn elementHit(locker: *Locker, wl_surface: *wayland.client.wl.Surface, pos: [2]f64) ?usize {
-    if (locker.phase != .locked or locker.progress.value < 1) return null;
-    const surface = locker.lockSurfaceFor(wl_surface) orelse return null;
-    const cx = @as(f64, @floatFromInt(surface.logical_width)) / 2;
-    const cy = @as(f64, @floatFromInt(surface.logical_height)) / 2;
-    for (0..layout.elements.names.len) |i| {
-        const at = layout.circlePoint(5, layout.elements.radius, layout.elements.offset, i);
-        if (@abs(pos[0] - cx - at[0]) <= 32 and @abs(pos[1] - cy - at[1]) <= 32) return i;
-    }
-    return null;
+    return geometry.elementAt(locker.tappable(wl_surface) orelse return null, pos);
 }
 
 fn elementTapped(locker: *Locker) void {
@@ -532,21 +508,8 @@ fn elementTapped(locker: *Locker) void {
     locker.toggleKeyboard();
 }
 
-fn ensureBoard(locker: *Locker) bool {
-    if (locker.board != null) return true;
-    locker.board = Board.init(locker.gpa, locker.gfx, Scene.default_output_format) catch |err| {
-        std.log.err("lock keyboard unavailable: {t}", .{err});
-        return false;
-    };
-    return true;
-}
-
 pub fn toggleKeyboard(locker: *Locker) void {
-    if (!locker.ensureBoard()) return;
-    locker.osk.open = !locker.osk.open;
-    if (!locker.osk.open) locker.osk.reset();
-    locker.board.?.version +%= 1;
-    locker.slide.to(Surface.monotonicNs(), if (locker.osk.open) 1 else 0, 220, .out_cubic);
+    if (!locker.keys.toggle()) return;
     if (locker.keyboard_changed) |f| if (locker.listener) |l| f(l.ctx);
     locker.kick();
 }
@@ -558,54 +521,14 @@ fn elementTapsExpired(timer: *Loop.Timer) void {
 
 fn onDown(ctx: *anyopaque, id: i32, wl_surface: *wayland.client.wl.Surface, pos: [2]f64) void {
     const locker: *Locker = @ptrCast(@alignCast(ctx));
-    if (!locker.osk.open or (locker.phase != .locked and locker.phase != .closing)) return;
-    const surface = locker.lockSurfaceFor(wl_surface) orelse return;
-    if (!showsKeyboard(locker, surface.output)) return;
-    const top = @as(f64, @floatFromInt(surface.logical_height)) - Osk.height;
-    const key = locker.osk.keyAt(pos[0], pos[1] - top, @floatFromInt(surface.logical_width)) orelse return;
-    var event: Keyboard.Event = .{ .sym = 0, .text = "", .ctrl = false, .repeat = false };
-    switch (locker.osk.direct(id, key)) {
-        .none, .changed => {},
-        .text => |text| event.text = text,
-        .backspace => |ctrl| {
-            event.sym = c.XKB_KEY_BackSpace;
-            event.ctrl = ctrl;
-        },
-        .enter => event.sym = c.XKB_KEY_Return,
-        .escape => event.sym = c.XKB_KEY_Escape,
-    }
-    if (locker.board) |*b| b.version +%= 1;
-    if (event.sym == c.XKB_KEY_BackSpace or event.text.len > 0) {
-        locker.repeat_id = id;
-        locker.repeat_event = event;
-        locker.key_timer.arm(600 * std.time.ns_per_ms, 40 * std.time.ns_per_ms);
-    }
+    const event = locker.keys.down(id, wl_surface, pos) orelse return;
     if (event.sym != 0 or event.text.len > 0) onKey(locker, event);
     locker.kick();
 }
 
 fn onUp(ctx: *anyopaque, id: i32) void {
     const locker: *Locker = @ptrCast(@alignCast(ctx));
-    if (locker.repeat_id == id) locker.stopRepeat();
-    if (locker.phase != .locked and locker.phase != .closing and locker.phase != .flashing) return;
-    if (!locker.osk.release(id)) return;
-    if (locker.board) |*b| b.version +%= 1;
-    locker.kick();
-}
-
-fn stopRepeat(locker: *Locker) void {
-    locker.repeat_id = null;
-    locker.key_timer.disarm();
-}
-
-fn keyRepeat(timer: *Loop.Timer) void {
-    const locker: *Locker = @fieldParentPtr("key_timer", timer);
-    if (locker.repeat_id == null or !locker.osk.open or (locker.phase != .locked and locker.phase != .closing)) return locker.stopRepeat();
-    onKey(locker, locker.repeat_event);
-}
-
-fn showsKeyboard(locker: *const Locker, output: *const Client.Output) bool {
-    return locker.client.outputs.items.len == 1 or std.mem.eql(u8, output.name, "eDP-1");
+    if (locker.keys.up(id)) locker.kick();
 }
 
 fn tapHold(timer: *Loop.Timer) void {
@@ -613,15 +536,6 @@ fn tapHold(timer: *Loop.Timer) void {
     const pf = locker.pointer_focus orelse return;
     const press = pf.activePress() orelse return;
     if (locker.centreHit(press.surface, press.start, press.now)) locker.centreTapped();
-}
-
-fn inCentrePentagon(dx: f64, dy: f64) bool {
-    const apothem = 114 * @cos(2 * std.math.pi / 5.0);
-    for (0..5) |k| {
-        const a = 2 * std.math.pi * @as(f64, @floatFromInt(k)) / 5 + 3 * std.math.pi / 2.0 + std.math.pi / 5.0;
-        if (dx * @cos(a) + dy * @sin(a) > apothem) return false;
-    }
-    return true;
 }
 
 fn refocusNow(timer: *Loop.Timer) void {
@@ -640,63 +554,44 @@ fn acceptingInput(locker: *const Locker, now: u64) bool {
         !locker.auth.busy(.password) and now >= locker.fail_running_until;
 }
 
-fn clearPassword(locker: *Locker) void {
-    std.crypto.secureZero(u8, &locker.password);
-    locker.password_len = 0;
-}
-
-fn onKey(ctx: *anyopaque, event: Keyboard.Event) void {
+pub fn onKey(ctx: *anyopaque, event: Keyboard.Event) void {
     const locker: *Locker = @ptrCast(@alignCast(ctx));
-    const now = Surface.monotonicNs();
+    const now = sys.monotonicNs();
     if (!locker.acceptingInput(now)) return;
     switch (event.sym) {
         c.XKB_KEY_Escape => {
-            locker.clearPassword();
+            locker.password.clear();
             locker.clearAnim(now);
         },
         c.XKB_KEY_BackSpace => {
-            if (locker.password_len == 0) {
+            if (locker.password.len == 0) {
                 locker.clearAnim(now);
             } else if (event.ctrl) {
-                locker.clearPassword();
+                locker.password.clear();
                 locker.keyPulse(now);
             } else {
-                locker.password_len = prevCodepoint(locker.password[0..locker.password_len]);
-                std.crypto.secureZero(u8, locker.password[locker.password_len..]);
+                locker.password.dropLast();
                 locker.keyPulse(now);
             }
         },
         c.XKB_KEY_Return, c.XKB_KEY_KP_Enter => {
-            if (locker.password_len == 0) locker.startFingerprint(now) else locker.submit();
+            if (locker.password.len == 0) locker.startFingerprint(now) else locker.submit();
         },
         else => {
             if (event.text.len == 0 or event.ctrl) return;
             if (event.text[0] < 32 or event.text[0] == 127) return;
-            if (locker.password_len + event.text.len > locker.password.len) return;
-            @memcpy(locker.password[locker.password_len..][0..event.text.len], event.text);
-            locker.password_len += event.text.len;
+            if (!locker.password.append(event.text)) return;
             locker.keyPulse(now);
         },
     }
     locker.kick();
 }
 
-fn prevCodepoint(s: []const u8) usize {
-    var i = s.len;
-    while (i > 0) {
-        i -= 1;
-        if (s[i] & 0xC0 != 0x80) return i;
-    }
-    return 0;
-}
-
 fn onCaps(ctx: *anyopaque, on: bool) void {
     const locker: *Locker = @ptrCast(@alignCast(ctx));
-    if (locker.osk.followCaps(on)) if (locker.board) |*board| {
-        board.version +%= 1;
-    };
+    if (locker.keys.osk.followCaps(on)) locker.keys.redraw();
     locker.caps_on = on;
-    locker.caps.to(Surface.monotonicNs(), if (on) 1 else 0, 350, .in_out_quad);
+    locker.caps.to(sys.monotonicNs(), if (on) 1 else 0, 350, .in_out_quad);
     locker.kick();
 }
 
@@ -719,11 +614,11 @@ fn clearAnim(locker: *Locker, now: u64) void {
 
 fn submit(locker: *Locker) void {
     if (locker.auth.busy(.password)) return;
-    locker.auth.start(.password, locker.password[0..locker.password_len]) catch |err| {
+    locker.auth.start(.password, locker.password.slice()) catch |err| {
         std.log.err("auth start failed: {t}", .{err});
-        locker.authFailed(Surface.monotonicNs(), false);
+        locker.authFailed(sys.monotonicNs(), false);
     };
-    locker.clearPassword();
+    locker.password.clear();
 }
 
 fn startFingerprint(locker: *Locker, now: u64) void {
@@ -740,12 +635,12 @@ fn stopFingerprint(locker: *Locker) void {
     if (!locker.fingerprint_active) return;
     locker.fingerprint_active = false;
     locker.auth.cancel(.fingerprint);
-    locker.fingerprint.to(Surface.monotonicNs(), 0, 350, .out_cubic);
+    locker.fingerprint.to(sys.monotonicNs(), 0, 350, .out_cubic);
 }
 
 fn authFinished(ctx: *anyopaque, kind: Auth.Kind, result: Auth.Result) void {
     const locker: *Locker = @ptrCast(@alignCast(ctx));
-    const now = Surface.monotonicNs();
+    const now = sys.monotonicNs();
     if (kind == .fingerprint) {
         locker.fingerprint_active = false;
         locker.fingerprint.to(now, 0, 350, .out_cubic);
@@ -766,7 +661,7 @@ fn authFinished(ctx: *anyopaque, kind: Auth.Kind, result: Auth.Result) void {
 fn authErrorMessage(ctx: *anyopaque, kind: Auth.Kind) void {
     const locker: *Locker = @ptrCast(@alignCast(ctx));
     if (kind == .fingerprint and locker.fingerprint_active) {
-        const now = Surface.monotonicNs();
+        const now = sys.monotonicNs();
         if (now >= locker.fail_running_until) locker.failAnim(now);
         locker.kick();
     }
@@ -813,7 +708,7 @@ fn advance(locker: *Locker, now: u64) void {
     locker.caps.update(now);
     locker.lockout.update(now);
     locker.fingerprint.update(now);
-    locker.slide.update(now);
+    locker.keys.slide.update(now);
     for (&locker.blink) |*b| b.update(now);
 
     if (locker.fingerprint_active and now - locker.fingerprint_started_ns > @as(u64, locker.timing.fingerprint_timeout_ms) * std.time.ns_per_ms) {
@@ -837,7 +732,7 @@ fn animating(locker: *const Locker) bool {
     if (locker.phase == .closing or locker.phase == .flashing or locker.phase == .releasing or locker.phase == .opening) return true;
     if (locker.secure_pending) return true;
     if (locker.fingerprint_active) return true;
-    const anims = [_]*const anim.Anim{ &locker.progress, &locker.glow, &locker.star_glow, &locker.reveal, &locker.clear_glow, &locker.caps, &locker.lockout, &locker.fingerprint, &locker.slide };
+    const anims = [_]*const anim.Anim{ &locker.progress, &locker.glow, &locker.star_glow, &locker.reveal, &locker.clear_glow, &locker.caps, &locker.lockout, &locker.fingerprint, &locker.keys.slide };
     for (anims) |a| if (a.active()) return true;
     for (&locker.blink) |*b| if (b.active()) return true;
     return false;
@@ -873,20 +768,11 @@ fn draw(ctx: *anyopaque, surface: *Surface, info: Surface.DrawInfo) void {
     const frame = locker.currentFrame(now);
     const overlay = locker.overlayFor(surface);
     {
-        const lw: f32 = @floatFromInt(info.logical_width);
         const lh: i32 = @intCast(info.logical_height);
-        const half = @floor(lw / 2);
-        const p = if (frame.progress > 0) std.math.clamp(frame.progress, 0, 1) else 0;
-        const left_end = half * p;
-        const right_start = lw - (lw - half) * p;
-        const opening = locker.phase == .opening;
-        const left_w: i32 = @intFromFloat(@max(0, half - snapGap(half - left_end, opening)));
-        const right_x: i32 = @intFromFloat(@min(lw, half + snapGap(right_start - half, opening)));
-        const lw_i: i32 = @intCast(info.logical_width);
-        const doors = [2][4]i32{ .{ 0, 0, left_w, lh }, .{ right_x, 0, lw_i - right_x, lh } };
+        const doors = geometry.doors(.{ info.logical_width, info.logical_height }, frame.progress, locker.phase == .opening);
         if (overlay) |o| {
-            var input = doors;
-            if (locker.osk.open and showsKeyboard(locker, surface.output) and (locker.phase == .releasing or locker.phase == .opening)) {
+            var input = doors.rects;
+            if (locker.keys.osk.open and locker.keys.showsOn(surface.output) and (locker.phase == .releasing or locker.phase == .opening)) {
                 for (&input) |*r| r[3] = @max(0, lh - Osk.height);
             }
             if (!std.meta.eql(input, o.input)) {
@@ -894,15 +780,15 @@ fn draw(ctx: *anyopaque, surface: *Surface, info: Surface.DrawInfo) void {
                 surface.setInputRects(&input);
                 if (locker.pointer_focus) |pf| if (pf.pointerOn(surface.wl_surface)) |pos| {
                     const px: i32 = @intFromFloat(@floor(pos[0]));
-                    if (px >= left_w and px < right_x) {
+                    if (px >= doors.left_w and px < doors.right_x) {
                         locker.refocus_output = surface.output;
                         locker.refocus_timer.arm(1, 0);
                     }
                 };
             }
         }
-        if (locker.scene.wallpaper_opaque and p > 0) {
-            surface.setOpaqueRects(&doors);
+        if (locker.scene.wallpaper_opaque and frame.progress > 0) {
+            surface.setOpaqueRects(&doors.rects);
         } else surface.setOpaqueRects(&.{});
     }
 
@@ -913,13 +799,9 @@ fn draw(ctx: *anyopaque, surface: *Surface, info: Surface.DrawInfo) void {
             const w: f32 = @floatFromInt(info.frame.extent.width);
             const half = @floor(w / 2);
             const right_edge = w + (w - half) * (1 - frame.progress);
-            const keyboard_px: f32 = if (locker.slide.value > 0 and showsKeyboard(locker, surface.output)) Osk.height * info.scale * locker.slide.value else 0;
+            const keyboard_px = locker.keys.height(surface.output, info.scale);
             locker.status.record(&prepared.status, info.frame.cmd, .{ info.frame.extent.width, info.frame.extent.height - @as(u32, @intFromFloat(@round(keyboard_px))) }, right_edge, info.color.outScale(), true);
-            if (keyboard_px > 0) if (locker.board) |*board| {
-                if (board.update(&prepared.board, locker.osk, info.frame.extent.width, info.scale)) {
-                    board.record(&prepared.board, info.frame.cmd, .{ info.frame.extent.width, info.frame.extent.height }, locker.slide.value, info.color.outScale());
-                } else |err| std.log.err("lock keyboard: {t}", .{err});
-            };
+            if (keyboard_px > 0) locker.keys.record(&prepared.board, info.frame.cmd, .{ info.frame.extent.width, info.frame.extent.height }, info.scale, info.color.outScale());
         } else |err| std.log.err("lock prepare failed: {t}", .{err});
     }
     info.frame.cmd.endRendering();

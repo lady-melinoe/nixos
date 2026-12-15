@@ -10,7 +10,7 @@ const PointerFocus = @This();
 
 pub const TapListener = struct {
     ctx: *anyopaque,
-    pressed: *const fn (ctx: *anyopaque, surface: *wl.Surface, pos: [2]f64) void,
+    pressed: ?*const fn (ctx: *anyopaque, surface: *wl.Surface, pos: [2]f64) void = null,
     released: *const fn (ctx: *anyopaque, surface: *wl.Surface, start: [2]f64, pos: [2]f64) void,
     moved: ?*const fn (ctx: *anyopaque) void = null,
     down: ?*const fn (ctx: *anyopaque, id: i32, surface: *wl.Surface, pos: [2]f64) void = null,
@@ -188,7 +188,7 @@ fn up(pf: *PointerFocus, id: i32) void {
 }
 
 fn begin(pf: *PointerFocus, press: Press) void {
-    for (pf.tap_listeners[0..pf.tap_listener_count]) |l| l.pressed(l.ctx, press.surface, press.start);
+    for (pf.tap_listeners[0..pf.tap_listener_count]) |l| if (l.pressed) |f| f(l.ctx, press.surface, press.start);
 }
 
 fn finish(pf: *PointerFocus, press: ?Press) void {

@@ -52,7 +52,7 @@ pub fn create(gpa: std.mem.Allocator, bus: *Bus, listener: Listener) !*Service {
     errdefer _ = c.sd_bus_slot_unref(self.slot);
     rc = c.sd_bus_request_name(bus.bus, name, 0);
     if (rc < 0) {
-        if (rc == -@as(c_int, @intFromEnum(std.os.linux.E.EXIST))) {
+        if (rc == -@as(c_int, @backingInt(std.os.linux.E.EXIST))) {
             std.log.err("{s} is already owned: another mel-shell is running", .{name});
             return error.AlreadyRunning;
         }

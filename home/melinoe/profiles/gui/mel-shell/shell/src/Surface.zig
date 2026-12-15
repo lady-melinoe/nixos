@@ -6,6 +6,7 @@ const Client = @import("wl/Client.zig");
 const Color = @import("wl/Color.zig");
 const Context = @import("gfx/Context.zig");
 const Swapchain = @import("gfx/Swapchain.zig");
+const sys = @import("sys.zig");
 
 const wl = wayland.client.wl;
 const wp = wayland.client.wp;
@@ -244,7 +245,7 @@ fn draw(surface: *Surface) !void {
     defer surface.drawing = false;
     const extent = surface.bufferExtent();
     var sc = try surface.ensureSwapchain(extent);
-    const before = monotonicNs();
+    const before = sys.monotonicNs();
     const frame = (try sc.begin(surface.gfx)) orelse {
         try surface.recreateSwapchain(extent);
         surface.needs_draw = true;
@@ -258,8 +259,8 @@ fn draw(surface: *Surface) !void {
         .logical_height = surface.logical_height,
         .scale = @as(f32, @floatFromInt(surface.scale120)) / 120.0,
         .color = surface.colorParams(),
-        .now_ns = monotonicNs(),
-        .wait_ns = monotonicNs() - before,
+        .now_ns = sys.monotonicNs(),
+        .wait_ns = sys.monotonicNs() - before,
     });
 
     const dest: [2]i32 = .{ @intCast(surface.logical_width), @intCast(surface.logical_height) };
@@ -348,10 +349,4 @@ fn scaleTimeout(timer: *Loop.Timer) void {
 fn colorChanged(ctx: *anyopaque) void {
     const surface: *Surface = @ptrCast(@alignCast(ctx));
     surface.requestDraw();
-}
-
-pub fn monotonicNs() u64 {
-    var ts: linux.timespec = undefined;
-    _ = linux.clock_gettime(.MONOTONIC, &ts);
-    return @as(u64, @intCast(ts.sec)) * std.time.ns_per_s + @as(u64, @intCast(ts.nsec));
 }

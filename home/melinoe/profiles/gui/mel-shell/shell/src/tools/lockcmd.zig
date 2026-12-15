@@ -1,11 +1,13 @@
 const std = @import("std");
-const Loop = @import("Loop.zig");
-const Client = @import("wl/Client.zig");
-const Context = @import("gfx/Context.zig");
-const Surface = @import("Surface.zig");
-const Scene = @import("lock/Scene.zig");
-const Locker = @import("lock/Locker.zig");
-const hyprland = @import("compositor/hyprland.zig");
+const Loop = @import("../Loop.zig");
+const Signals = @import("../Signals.zig");
+const Client = @import("../wl/Client.zig");
+const Context = @import("../gfx/Context.zig");
+const Surface = @import("../Surface.zig");
+const Scene = @import("../lock/Scene.zig");
+const Locker = @import("../lock/Locker.zig");
+const hyprland = @import("../compositor/hyprland.zig");
+const sys = @import("../sys.zig");
 
 const linux = std.os.linux;
 
@@ -21,8 +23,7 @@ const App = struct {
     loop: *Loop,
     locker: *Locker,
     deadline: Loop.Timer = undefined,
-    signal_source: Loop.Source = undefined,
-    signal_fd: i32 = -1,
+    signals: Signals = .{},
 
     fn unlocked(ctx: *anyopaque) void {
         const app: *App = @ptrCast(@alignCast(ctx));
@@ -38,21 +39,16 @@ const App = struct {
         app.locker.forceUnlock();
     }
 
-    fn onSignal(ctx: *anyopaque, _: u32) void {
+    fn onSignal(ctx: *anyopaque, signal: u32) void {
         const app: *App = @ptrCast(@alignCast(ctx));
-        var info: linux.signalfd_siginfo = undefined;
-        _ = linux.read(app.signal_fd, @ptrCast(&info), @sizeOf(linux.signalfd_siginfo));
-        std.log.warn("signal {d}: unlocking (test build)", .{info.signo});
+        std.log.warn("signal {d}: unlocking (test build)", .{signal});
         app.locker.forceUnlock();
     }
 };
 
 pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
-    var mask = linux.sigemptyset();
-    linux.sigaddset(&mask, .INT);
-    linux.sigaddset(&mask, .TERM);
-    linux.sigaddset(&mask, .HUP);
-    _ = linux.sigprocmask(linux.SIG.BLOCK, &mask, null);
+    const mask = Signals.set(&.{ .INT, .TERM, .HUP });
+    Signals.block(&mask);
 
     var loop = try Loop.init();
     defer loop.deinit();
@@ -72,22 +68,20 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
     var app: App = .{ .loop = &loop, .locker = locker };
     locker.listener = .{ .ctx = &app, .locked = App.noop, .secure = App.noop, .released = App.noop, .unlocked = App.unlocked };
 
-    app.signal_fd = @intCast(linux.signalfd(-1, &mask, linux.SFD.CLOEXEC | linux.SFD.NONBLOCK));
-    defer _ = linux.close(app.signal_fd);
-    app.signal_source = .{ .ctx = &app, .func = App.onSignal };
-    try loop.add(app.signal_fd, Loop.readable, &app.signal_source);
+    defer app.signals.close();
+    try app.signals.listen(&loop, &mask, .{ .ctx = &app, .func = App.onSignal });
 
     try app.deadline.init(&loop, App.onDeadline);
     defer app.deadline.deinit(&loop);
     if (options.test_seconds) |s| app.deadline.arm(@intFromFloat(s * std.time.ns_per_s), 0);
 
-    const t0 = Surface.monotonicNs();
+    const t0 = sys.monotonicNs();
     try locker.prepareOutputs();
-    std.log.info("lock ready in {d:.0} ms", .{@as(f64, @floatFromInt(Surface.monotonicNs() - t0)) / std.time.ns_per_ms});
+    std.log.info("lock ready in {d:.0} ms", .{@as(f64, @floatFromInt(sys.monotonicNs() - t0)) / std.time.ns_per_ms});
     if (options.environ.get("MEL_LOCK_AFTER_PID")) |pid_text| {
         const pid = try std.fmt.parseInt(i32, pid_text, 10);
         std.log.info("waiting for pid {d} to exit before locking", .{pid});
-        while (linux.errno(linux.kill(pid, @enumFromInt(0))) == .SUCCESS) {
+        while (linux.errno(linux.kill(pid, @fromBackingInt(@intCast(0)))) == .SUCCESS) {
             var ts: linux.timespec = .{ .sec = 0, .nsec = 2 * std.time.ns_per_ms };
             _ = linux.nanosleep(&ts, null);
         }

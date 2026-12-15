@@ -3,6 +3,7 @@ const vk = @import("vulkan");
 const Context = @import("../gfx/Context.zig");
 const Pass = @import("../gfx/Pass.zig");
 const Texture = @import("../gfx/Texture.zig");
+const samplers = @import("../gfx/sampler.zig");
 const png = @import("../img/png.zig");
 const layout = @import("layout.zig");
 const shaders = @import("shaders");
@@ -191,24 +192,7 @@ pub fn init(gpa: std.mem.Allocator, io: std.Io, ctx: *const Context, options: Op
     scene.style = options.style;
     scene.glyph_names = .empty;
 
-    const dev = ctx.device;
-    scene.sampler = try dev.createSampler(&.{
-        .mag_filter = .linear,
-        .min_filter = .linear,
-        .mipmap_mode = .linear,
-        .address_mode_u = .clamp_to_edge,
-        .address_mode_v = .clamp_to_edge,
-        .address_mode_w = .clamp_to_edge,
-        .mip_lod_bias = 0,
-        .anisotropy_enable = .false,
-        .max_anisotropy = 1,
-        .compare_enable = .false,
-        .compare_op = .always,
-        .min_lod = 0,
-        .max_lod = vk.LOD_CLAMP_NONE,
-        .border_color = .float_transparent_black,
-        .unnormalized_coordinates = .false,
-    }, null);
+    scene.sampler = try samplers.create(ctx, .linear, .linear, vk.LOD_CLAMP_NONE);
 
     var shot = try Texture.OneShot.begin(ctx);
     {

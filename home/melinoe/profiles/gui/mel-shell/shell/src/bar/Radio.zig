@@ -1,6 +1,10 @@
 const std = @import("std");
 const c = @import("c");
 const Bus = @import("../dbus/Bus.zig");
+const message = @import("../dbus/message.zig");
+const str = message.readString;
+const enter = message.enter;
+const leave = message.leave;
 
 const Radio = @This();
 
@@ -53,20 +57,6 @@ fn copy(dst: []u8, len: *usize, src: []const u8) void {
     while (end > 0 and end < src.len and src[end] & 0xC0 == 0x80) end -= 1;
     @memcpy(dst[0..end], src[0..end]);
     len.* = end;
-}
-
-fn str(m: *c.sd_bus_message, kind: u8) []const u8 {
-    var s: [*c]const u8 = null;
-    if (c.sd_bus_message_read_basic(m, kind, @ptrCast(&s)) <= 0) return "";
-    return std.mem.span(s);
-}
-
-fn enter(m: *c.sd_bus_message, kind: u8, contents: [*:0]const u8) bool {
-    return c.sd_bus_message_enter_container(m, kind, contents) > 0;
-}
-
-fn leave(m: *c.sd_bus_message) void {
-    _ = c.sd_bus_message_exit_container(m);
 }
 
 fn readProperty(m: *c.sd_bus_message, iface: []const u8, key: []const u8, object: *Object) void {

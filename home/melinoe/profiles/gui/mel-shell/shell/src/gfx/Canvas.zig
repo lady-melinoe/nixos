@@ -49,12 +49,12 @@ pub fn roundRect(canvas: Canvas, x0: f32, y0: f32, w: f32, h: f32, radius: f32, 
     for ([2]f32{ y0, y0 + h - radius }) |cy| for ([2]f32{ x0, x0 + w - radius }) |cx| {
         for (canvas.edge(cy, canvas.height)..canvas.edge(cy + radius, canvas.height)) |y| {
             for (canvas.edge(cx, canvas.width)..canvas.edge(cx + radius, canvas.width)) |x| {
-            const px = @as(f32, @floatFromInt(x)) + 0.5;
-            const py = @as(f32, @floatFromInt(y)) + 0.5;
-            const dx = @max(l + rad - px, px - (r - rad), 0);
-            const dy = @max(t + rad - py, py - (b - rad), 0);
-            const cover = std.math.clamp(rad - @sqrt(dx * dx + dy * dy) + 0.5, 0, 1);
-            canvas.blend(x, y, color, @intFromFloat(cover * 255));
+                const px = @as(f32, @floatFromInt(x)) + 0.5;
+                const py = @as(f32, @floatFromInt(y)) + 0.5;
+                const dx = @max(l + rad - px, px - (r - rad), 0);
+                const dy = @max(t + rad - py, py - (b - rad), 0);
+                const cover = std.math.clamp(rad - @sqrt(dx * dx + dy * dy) + 0.5, 0, 1);
+                canvas.blend(x, y, color, @intFromFloat(cover * 255));
             }
         }
     };

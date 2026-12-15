@@ -1,6 +1,6 @@
 const std = @import("std");
 const VirtualKeyboard = @import("../wl/VirtualKeyboard.zig");
-const Status = @import("../lock/Status.zig");
+const sys = @import("../sys.zig");
 
 const Osk = @This();
 
@@ -154,7 +154,7 @@ fn readLed(index: u8) ?bool {
     var path: [64]u8 = undefined;
     const led = std.fmt.bufPrintSentinel(&path, "/sys/class/leds/input{d}::capslock/brightness", .{index}, 0) catch return null;
     var buf: [8]u8 = undefined;
-    const data = Status.readSmall(led, &buf) orelse return null;
+    const data = sys.readSmall(led, &buf) orelse return null;
     return data.len > 0 and data[0] != '0';
 }
 

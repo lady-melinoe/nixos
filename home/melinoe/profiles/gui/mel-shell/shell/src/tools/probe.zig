@@ -65,7 +65,6 @@ fn tagName(value: anytype) []const u8 {
 }
 
 pub fn run(gpa: std.mem.Allocator) !void {
-
     const display = try wl.Display.connect(null);
     defer display.disconnect();
     const registry = try display.getRegistry();
