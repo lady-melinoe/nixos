@@ -10,6 +10,8 @@
   gtk = {
     enable = true;
     theme.name = "Dracula-dark";
+    gtk3.extraConfig.gtk-dialogs-use-header = false;
+    gtk4.extraConfig.gtk-dialogs-use-header = false;
     gtk4.theme = config.gtk.theme;
     iconTheme = {
       name = "Dracula";
