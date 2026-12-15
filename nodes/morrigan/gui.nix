@@ -14,7 +14,11 @@
   nixpkgs.overlays = [
     (_: prev: {
       hyprland = prev.hyprland.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ ./hyprland/blend-space.patch ];
+        patches = (old.patches or [ ]) ++ [
+          ./hyprland/blend-space.patch
+          ./hyprland/seat-keyboard-state.patch
+          ./hyprland/shared-lock-state.patch
+        ];
       });
     })
   ];

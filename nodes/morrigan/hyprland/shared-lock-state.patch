@@ -1,0 +1,171 @@
+Make Caps Lock and Num Lock shared by every keyboard on the seat. Applies after seat-keyboard-state.patch.
+Addresses https://github.com/hyprwm/Hyprland/discussions/16765
+
+diff --git a/src/devices/IKeyboard.cpp b/src/devices/IKeyboard.cpp
+index 042a343..13bcd4b 100644
+--- a/src/devices/IKeyboard.cpp
++++ b/src/devices/IKeyboard.cpp
+@@ -117,6 +117,8 @@ void IKeyboard::setKeymap(const SStringRuleNames& rules) {
+     }
+ 
+     updateXKBTranslationState(m_xkbKeymap);
++    if (shareStates())
++        applyLockedMods(g_pInputManager->m_lockedMods);
+ 
+     const auto NUMLOCKON = Config::mgr()->getDeviceInt(m_hlName, "numlock_by_default", "input:numlock_by_default");
+ 
+@@ -129,6 +131,9 @@ void IKeyboard::setKeymap(const SStringRuleNames& rules) {
+ 
+         // 0 to avoid mods getting stuck if depressed during reload
+         updateModifiers(0, 0, m_modifiersState.locked, m_modifiersState.group);
++
++        if (!isVirtual() && IDX != XKB_MOD_INVALID)
++            g_pInputManager->syncLockedMods(sc<uint32_t>(1) << IDX, sc<uint32_t>(1) << IDX);
+     }
+ 
+     for (size_t i = 0; i < std::min(LEDNAMES.size(), m_ledIndexes.size()); ++i) {
+@@ -435,10 +440,40 @@ bool IKeyboard::updateModifiersState() {
+     return true;
+ }
+ 
++uint32_t IKeyboard::lockModMask() {
++    if (!m_xkbKeymap)
++        return 0;
++
++    uint32_t mask = 0;
++    for (const auto* name : {XKB_MOD_NAME_CAPS, XKB_MOD_NAME_NUM}) {
++        const auto IDX = xkb_keymap_mod_get_index(m_xkbKeymap, name);
++        if (IDX != XKB_MOD_INVALID)
++            mask |= sc<uint32_t>(1) << IDX;
++    }
++
++    return mask;
++}
++
++void IKeyboard::applyLockedMods(uint32_t locked) {
++    if (!m_xkbState)
++        return;
++
++    const auto MASK = lockModMask();
++    xkb_state_update_latched_locked(m_xkbState, 0, 0, false, 0, MASK, locked & MASK, false, 0);
++
++    if (updateModifiersState())
++        updateLEDs();
++}
++
+ void IKeyboard::updateXkbStateWithKey(uint32_t xkbKey, bool pressed) {
++    const auto LOCKEDBEFORE = m_modifiersState.locked;
++
+     xkb_state_update_key(m_xkbState, xkbKey, pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
+ 
+     if (updateModifiersState()) {
++        if (m_enabled && m_allowed && shareStates())
++            g_pInputManager->syncLockedMods((LOCKEDBEFORE ^ m_modifiersState.locked) & lockModMask(), m_modifiersState.locked);
++
+         if (m_xkbSymState)
+             xkb_state_update_mask(m_xkbSymState, 0, 0, 0, 0, 0, m_modifiersState.group);
+ 
+diff --git a/src/devices/IKeyboard.hpp b/src/devices/IKeyboard.hpp
+index 1faf2d2..89adfd1 100644
+--- a/src/devices/IKeyboard.hpp
++++ b/src/devices/IKeyboard.hpp
+@@ -65,6 +65,8 @@ class IKeyboard : public IHID {
+     Input::ModifierMask               getModifiers();
+     void                              updateModifiers(uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
+     bool                              updateModifiersState(); // rets whether changed
++    uint32_t                          lockModMask();
++    void                              applyLockedMods(uint32_t locked);
+     void                              updateXkbStateWithKey(uint32_t xkbKey, bool pressed);
+     void                              updateKeymapFD();
+     bool                              getPressed(uint32_t key);
+diff --git a/src/devices/VirtualKeyboard.cpp b/src/devices/VirtualKeyboard.cpp
+index 21752cb..32419d8 100644
+--- a/src/devices/VirtualKeyboard.cpp
++++ b/src/devices/VirtualKeyboard.cpp
+@@ -2,6 +2,7 @@
+ #include "../defines.hpp"
+ #include "../protocols/VirtualKeyboard.hpp"
+ #include "../config/ConfigManager.hpp"
++#include "../managers/input/InputManager.hpp"
+ #include <wayland-server-protocol.h>
+ 
+ SP<CVirtualKeyboard> CVirtualKeyboard::create(SP<CVirtualKeyboardV1Resource> keeb) {
+@@ -26,7 +27,19 @@ CVirtualKeyboard::CVirtualKeyboard(SP<CVirtualKeyboardV1Resource> keeb_) : m_key
+         m_keyboardEvents.key.emit(event);
+     });
+     m_listeners.modifiers = keeb_->m_events.modifiers.listen([this](const SModifiersEvent& event) {
+-        updateModifiers(event.depressed, event.latched, event.locked, event.group);
++        const auto IGNORED = g_pInputManager->shouldIgnoreVirtualKeyboard(m_self.lock());
++        const auto MASK    = lockModMask();
++        uint32_t   locked  = event.locked;
++
++        if (IGNORED || shareStates()) {
++            if (!IGNORED)
++                g_pInputManager->syncLockedMods((event.locked ^ m_reportedLocked) & MASK, event.locked);
++
++            locked = (event.locked & ~MASK) | (g_pInputManager->m_lockedMods & MASK);
++        }
++
++        m_reportedLocked = event.locked;
++        updateModifiers(event.depressed, event.latched, locked, event.group);
+         m_keyboardEvents.modifiers.emit(SModifiersEvent{
+             .depressed = m_modifiersState.depressed,
+             .latched   = m_modifiersState.latched,
+@@ -40,6 +53,8 @@ CVirtualKeyboard::CVirtualKeyboard(SP<CVirtualKeyboardV1Resource> keeb_) : m_key
+         m_xkbKeymap        = xkb_keymap_ref(event.keymap);
+         m_keymapOverridden = true;
+         updateXKBTranslationState(m_xkbKeymap);
++        if (shareStates())
++            applyLockedMods(g_pInputManager->m_lockedMods);
+         updateKeymapFD();
+         m_keyboardEvents.keymap.emit(event);
+     });
+diff --git a/src/devices/VirtualKeyboard.hpp b/src/devices/VirtualKeyboard.hpp
+index 93f92dd..e5614ab 100644
+--- a/src/devices/VirtualKeyboard.hpp
++++ b/src/devices/VirtualKeyboard.hpp
+@@ -17,6 +17,7 @@ class CVirtualKeyboard : public IKeyboard {
+     CVirtualKeyboard(SP<CVirtualKeyboardV1Resource> keeb);
+ 
+     WP<CVirtualKeyboardV1Resource> m_keyboard;
++    uint32_t                       m_reportedLocked = 0;
+ 
+     struct {
+         CHyprSignalListener destroy;
+diff --git a/src/managers/input/InputManager.cpp b/src/managers/input/InputManager.cpp
+index b344126..918bc68 100644
+--- a/src/managers/input/InputManager.cpp
++++ b/src/managers/input/InputManager.cpp
+@@ -2041,6 +2041,18 @@ Input::ModifierMask CInputManager::shareModsFromAllKBs(Input::ModifierMask mask)
+     return finalMask;
+ }
+ 
++void CInputManager::syncLockedMods(uint32_t changed, uint32_t locked) {
++    if (!changed)
++        return;
++
++    m_lockedMods = (m_lockedMods & ~changed) | (locked & changed);
++
++    for (auto const& kb : m_keyboards) {
++        if (kb->shareStates() || (kb->isVirtual() && shouldIgnoreVirtualKeyboard(kb)))
++            kb->applyLockedMods(m_lockedMods);
++    }
++}
++
+ void CInputManager::disableAllKeyboards(bool virt) {
+ 
+     for (auto const& k : m_keyboards) {
+diff --git a/src/managers/input/InputManager.hpp b/src/managers/input/InputManager.hpp
+index cf2c175..e966b8a 100644
+--- a/src/managers/input/InputManager.hpp
++++ b/src/managers/input/InputManager.hpp
+@@ -215,6 +215,9 @@ class CInputManager {
+     uint32_t                     hyprlandModsToXkb(SP<IKeyboard> relative, Input::ModifierMask mask);
+     Input::ModifierMask          shareModsFromAllKBs(Input::ModifierMask mask);
+ 
++    uint32_t m_lockedMods = 0;
++    void     syncLockedMods(uint32_t changed, uint32_t locked);
++
+     // for virtual keyboards: whether we should respect them as normal ones
+     bool        shouldIgnoreVirtualKeyboard(SP<IKeyboard>);
+ 
