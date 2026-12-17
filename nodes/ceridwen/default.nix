@@ -15,6 +15,18 @@
           name = "array-2";
           label = "array-2";
           kind = "hdd";
+          data = "raid10";
+          metadata = "raid1c4";
+          devices = [
+            "/dev/disk/by-id/wwn-0x5000039598301788"
+            "/dev/disk/by-id/wwn-0x5000039598304e74"
+            "/dev/disk/by-id/wwn-0x50000395982beea4"
+            "/dev/disk/by-id/wwn-0x500003932819a1f4"
+            "/dev/disk/by-id/wwn-0x5000cca01d631c74"
+            "/dev/disk/by-id/wwn-0x5000cca01d62f114"
+            "/dev/disk/by-id/wwn-0x5000cca01d6316dc"
+            "/dev/disk/by-id/wwn-0x5000cca01d631954"
+          ];
         };
       };
     };

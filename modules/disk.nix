@@ -108,6 +108,27 @@ let
     };
   };
 
+  managedMounts = lib.filterAttrs (_: mount: mount.devices != [ ]) cfg.externalMounts;
+
+  managedDisks = lib.mapAttrs' (
+    mountpoint: mount:
+    lib.nameValuePair mount.name {
+      type = "disk";
+      device = lib.last mount.devices;
+      content = {
+        type = "btrfs";
+        extraArgs = [
+          "-L ${mount.label}"
+          "-d ${mount.data}"
+          "-m ${mount.metadata}"
+        ]
+        ++ lib.init mount.devices;
+        inherit mountpoint;
+        inherit (mount) mountOptions;
+      };
+    }
+  ) managedMounts;
+
   array.array = {
     type = "disk";
     device = lib.last devices;
@@ -200,6 +221,24 @@ in
                 default = baseNameOf name;
               };
               label = mkOption { type = types.str; };
+              devices = mkOption {
+                type = types.listOf types.str;
+                default = [ ];
+                description = ''
+                  Member disks. If set, disko owns this filesystem (and formats it if
+                  the last one is blank); otherwise it is only mounted by label.
+                '';
+              };
+              data = mkOption {
+                type = types.nullOr types.str;
+                default = null;
+                description = "Data profile (mkfs.btrfs -d), for managed filesystems.";
+              };
+              metadata = mkOption {
+                type = types.nullOr types.str;
+                default = null;
+                description = "Metadata profile (mkfs.btrfs -m), for managed filesystems.";
+              };
               kind = mkOption {
                 type = types.nullOr (
                   types.enum [
@@ -234,23 +273,34 @@ in
   };
 
   config = {
-    assertions = [
+    assertions =
+      lib.mapAttrsToList (mountpoint: mount: {
+        assertion =
+          mount.data != null && mount.metadata != null && mount.kind != null && mount.subvolume == null;
+        message = "melinoe.disk.externalMounts.${mountpoint}: devices needs data, metadata and kind, and no subvolume";
+      }) managedMounts
+      ++ [
       {
         assertion = !multi || (cfg.boot == "bios" && cfg.extraPartitions == { });
         message = "melinoe.disk: a multi-device array boots via bios grub and has no extra partitions";
       }
-    ];
+      ];
 
     boot.loader.grub.devices = lib.mkIf multi devices;
 
-    fileSystems = lib.mkIf multi (
-      lib.genAttrs (
-        [ "/btrfs" ] ++ lib.mapAttrsToList (_: subvolume: subvolume.mountpoint) localSubvolumes
-      ) (_: { device = lib.mkForce "/dev/disk/by-label/${arrayLabel}"; })
-    );
+    fileSystems = lib.mkMerge [
+      (lib.mkIf multi (
+        lib.genAttrs (
+          [ "/btrfs" ] ++ lib.mapAttrsToList (_: subvolume: subvolume.mountpoint) localSubvolumes
+        ) (_: { device = lib.mkForce "/dev/disk/by-label/${arrayLabel}"; })
+      ))
+      (lib.mapAttrs (_: mount: {
+        device = lib.mkForce "/dev/disk/by-label/${mount.label}";
+      }) managedMounts)
+    ];
 
     disko.devices = {
-      disk = if multi then array else single;
+      disk = (if multi then array else single) // managedDisks;
     }
     // lib.optionalAttrs (cfg.externalMounts != { }) {
       nodev = lib.mapAttrs' (
@@ -263,7 +313,7 @@ in
           }
           // lib.optionalAttrs (mount.mountOptions != [ ]) { inherit (mount) mountOptions; }
         )
-      ) cfg.externalMounts;
+      ) (lib.filterAttrs (mountpoint: _: !(managedMounts ? ${mountpoint})) cfg.externalMounts);
     };
   };
 }
