@@ -6,7 +6,7 @@
 
     # Pinned by rev so `nix flake update` never bumps the kernel (and thus
     # never forces a kernel or melinoe-vpn module rebuild). To update: change the rev.
-    nixpkgs-kernel.url = "github:NixOS/nixpkgs/a349d4b3ce421fa2a68b233bf13609665ebf0884";
+    nixpkgs-kernel.url = "github:NixOS/nixpkgs/0e38b80e89954d74990f056730ca713b6d95cdd6";
 
     disko = {
       url = "github:nix-community/disko";
