@@ -3,12 +3,18 @@ let
   inherit (lib) mkOption types;
   cfg = config.melinoe.disk;
 
-  devices = lib.toList cfg.device;
+  drives = map (
+    drive: if lib.isString drive then { path = drive; kind = "ssd"; } else drive
+  ) (lib.toList cfg.device);
+  devices = map (drive: drive.path) drives;
+  rotational = lib.any (drive: drive.kind == "hdd") drives;
   multi = lib.length devices > 1;
   arrayLabel = "array";
+  prefix = cfg.labelPrefix;
 
   efi = {
     name = "EFI";
+    label = "${prefix}-efi";
     type = "EF00";
     size = cfg.efiSize;
     content = {
@@ -20,30 +26,44 @@ let
 
   biosBoot = {
     name = "GRUB";
+    label = "${prefix}-grub";
     type = "EF02";
     size = "2M";
   };
 
+  # btrfs applies these per filesystem, so a single spinner makes the whole array rotational
+  profileFor =
+    rotational:
+    if rotational then
+      [
+        "compress-force=${cfg.hddCompression}"
+        "commit=60"
+      ]
+    else
+      [
+        "compress-force=zstd:2"
+        "ssd"
+        "discard=async"
+      ];
+  profile = profileFor rotational;
+
   subvolumes = {
     "/@root" = {
       mountpoint = "/";
-      mountOptions =
-        lib.optionals (!multi) [
-          "compress-force=zstd:2"
-          "ssd"
-          "discard=async"
-        ]
-        ++ [ "space_cache=v2" ];
+      mountOptions = profile ++ [ "noatime" ];
     };
     "/@home" = {
       mountpoint = "/home";
-      mountOptions = [ "relatime" ];
+      mountOptions = [ "noatime" ];
     };
     "/@nix" = {
       mountpoint = "/nix";
       mountOptions = [ "noatime" ];
     };
-    "/@array".mountpoint = "/array";
+    "/@array" = {
+      mountpoint = "/array";
+      mountOptions = [ "noatime" ];
+    };
   }
   // lib.optionalAttrs (!multi) {
     "/@swap" = {
@@ -77,11 +97,14 @@ let
         // {
           root = {
             name = cfg.rootName;
+            label = "${prefix}-root";
             size = cfg.rootSize;
             content = btrfs [ ];
           };
         }
-        // cfg.extraPartitions;
+        // lib.mapAttrs (
+          key: partition: { label = "${prefix}-${partition.name or key}"; } // partition
+        ) cfg.extraPartitions;
     };
   };
 
@@ -100,7 +123,40 @@ let
 in
 {
   options.melinoe.disk = {
-    device = mkOption { type = types.either types.str (types.nonEmptyListOf types.str); };
+    device = mkOption {
+      description = ''
+        One path, or a list of them for a raid1 array. Each is a bare path
+        (an ssd) or { path, kind }.
+      '';
+      type = types.either types.str (
+        types.nonEmptyListOf (
+          types.either types.str (
+            types.submodule {
+              options = {
+                path = mkOption { type = types.str; };
+                kind = mkOption {
+                  type = types.enum [
+                    "hdd"
+                    "ssd"
+                  ];
+                  default = "ssd";
+                };
+              };
+            }
+          )
+        )
+      );
+    };
+    labelPrefix = mkOption {
+      type = types.str;
+      default = "${config.networking.hostName}-${if multi then "array" else "disk"}";
+      description = "Prefix of the partition labels (by-partlabel) disko creates and looks for.";
+    };
+    hddCompression = mkOption {
+      type = types.str;
+      default = "zstd:6";
+      description = "compress-force value used when any drive is a spinner.";
+    };
     boot = mkOption {
       type = types.enum [
         "efi"
@@ -144,6 +200,16 @@ in
                 default = baseNameOf name;
               };
               label = mkOption { type = types.str; };
+              kind = mkOption {
+                type = types.nullOr (
+                  types.enum [
+                    "hdd"
+                    "ssd"
+                  ]
+                );
+                default = null;
+                description = "Drive class; null leaves the mount options untouched.";
+              };
               subvolume = mkOption {
                 type = types.nullOr types.str;
                 default = null;
@@ -155,7 +221,10 @@ in
               mountOptions = mkOption {
                 type = types.listOf types.str;
                 readOnly = true;
-                default = lib.optional (config.subvolume != null) "subvol=${config.subvolume}" ++ config.options;
+                default =
+                  lib.optionals (config.kind != null) ([ "noatime" ] ++ profileFor (config.kind == "hdd"))
+                  ++ lib.optional (config.subvolume != null) "subvol=${config.subvolume}"
+                  ++ config.options;
               };
             };
           }

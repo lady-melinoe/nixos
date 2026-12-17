@@ -9,9 +9,18 @@
   melinoe = {
     disk = {
       device = [
-        "/dev/disk/by-id/wwn-0x5000cca216ea6b9c"
-        "/dev/disk/by-id/wwn-0x5000c5002eafa369"
-        "/dev/disk/by-id/wwn-0x5000cca216ea3db0"
+        {
+          path = "/dev/disk/by-id/wwn-0x5000cca216ea6b9c";
+          kind = "hdd";
+        }
+        {
+          path = "/dev/disk/by-id/wwn-0x5000c5002eafa369";
+          kind = "hdd";
+        }
+        {
+          path = "/dev/disk/by-id/wwn-0x5000cca216ea3db0";
+          kind = "hdd";
+        }
       ];
       boot = "bios";
     };

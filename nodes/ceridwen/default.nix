@@ -14,6 +14,7 @@
         "/array" = {
           name = "array-2";
           label = "array-2";
+          kind = "hdd";
         };
       };
     };
