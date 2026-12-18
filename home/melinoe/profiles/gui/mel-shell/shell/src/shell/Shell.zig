@@ -5,6 +5,7 @@ const Client = @import("../wl/Client.zig");
 const Context = @import("../gfx/Context.zig");
 const Surface = @import("../Surface.zig");
 const Scene = @import("../lock/Scene.zig");
+const Config = @import("../Config.zig");
 const Locker = @import("../lock/Locker.zig");
 const Bus = @import("../dbus/Bus.zig");
 const Logind = @import("Logind.zig");
@@ -61,7 +62,8 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
     defer scene.deinit(gpa);
     for (client.outputs.items) |output| output.sdr_white_nits = hyprland.sdrWhite(gpa, options.environ, output.name);
 
-    const locker = try Locker.create(gpa, &loop, client, &gfx, scene);
+    const config = Config.load(gpa, io, options.environ);
+    const locker = try Locker.create(gpa, &loop, client, &gfx, scene, config.lock.timing);
     defer locker.destroy();
 
     var shell: Shell = .{ .gpa = gpa, .options = options, .loop = &loop, .client = client, .locker = locker };

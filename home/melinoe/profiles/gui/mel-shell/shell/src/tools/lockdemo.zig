@@ -7,20 +7,14 @@ const Context = @import("../gfx/Context.zig");
 const Swapchain = @import("../gfx/Swapchain.zig");
 const Surface = @import("../Surface.zig");
 const Scene = @import("../lock/Scene.zig");
-const Locker = @import("../lock/Locker.zig");
+const Config = @import("../Config.zig");
+const Timing = @import("../lock/Timing.zig");
 const anim = @import("../anim.zig");
 const hyprland = @import("../compositor/hyprland.zig");
 const sys = @import("../sys.zig");
 
 const ext = wayland.client.ext;
 const ms = std.time.ns_per_ms;
-
-const timing: Locker.Timing = .{};
-const close_ns: u64 = timing.close_ms * ms;
-const flash_rise_ns: u64 = timing.flash_rise_ms * ms;
-const flash_dim_ns: u64 = timing.flash_dim_ms * ms;
-const unlock_pause_ns: u64 = timing.unlock_pause_ms * ms;
-const open_ns: u64 = timing.open_ms * ms;
 
 pub const Options = struct {
     wallpaper: []const u8,
@@ -49,6 +43,7 @@ const Demo = struct {
     gfx: *Context,
     scene: *Scene,
     hold_ns: u64,
+    timing: Timing,
     prepared: std.ArrayList(Prepared) = .empty,
     surfaces: std.ArrayList(*Surface) = .empty,
     stats: std.ArrayList(Stats) = .empty,
@@ -64,6 +59,11 @@ const Demo = struct {
         const start = demo.locked_ns orelse return .{ .frame = .{ .progress = 0 }, .end = false };
         const t = now -| start;
         if (demo.abort) return .{ .frame = .{ .progress = 0 }, .end = true };
+        const close_ns: u64 = demo.timing.doors_close_ms * ms;
+        const flash_rise_ns: u64 = demo.timing.flashRiseMs() * ms;
+        const flash_dim_ns: u64 = demo.timing.flashDimMs() * ms;
+        const doors_open_at_ns: u64 = demo.timing.doors_open_at_ms * ms;
+        const open_ns: u64 = demo.timing.doors_open_ms * ms;
         if (t < close_ns) return .{ .frame = .{ .progress = anim.Ease.in_out_cubic.apply(ratio(t, close_ns)) }, .end = false };
         const flash = close_ns + demo.hold_ns;
         var frame: Scene.Frame = .{ .progress = 1, .reveal = 1 };
@@ -77,7 +77,7 @@ const Demo = struct {
                 0;
             frame.glow = glow;
             frame.star_glow = glow;
-            const open_at = flash + unlock_pause_ns;
+            const open_at = flash + doors_open_at_ns;
             if (t >= open_at) {
                 const o = t - open_at;
                 if (o >= open_ns) return .{ .frame = .{ .progress = 0 }, .end = true };
@@ -189,6 +189,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
         .gfx = &gfx,
         .scene = scene,
         .hold_ns = @intFromFloat(options.hold_seconds * std.time.ns_per_s),
+        .timing = Config.load(gpa, io, options.environ).lock.timing,
     };
     defer {
         for (demo.prepared.items) |*p| p.scene_output.destroy(&gfx);
@@ -215,7 +216,7 @@ pub fn run(gpa: std.mem.Allocator, io: std.Io, options: Options) !void {
 
     try demo.deadline.init(&loop, Demo.onDeadline);
     defer demo.deadline.deinit(&loop);
-    const total = close_ns + demo.hold_ns + unlock_pause_ns + open_ns;
+    const total = @as(u64, demo.timing.doors_close_ms + demo.timing.unlockMs()) * ms + demo.hold_ns;
     demo.deadline.arm(total + 10 * std.time.ns_per_s, 0);
 
     const lock = try lock_manager.lock();

@@ -24,16 +24,7 @@ const ext = wayland.client.ext;
 
 const Locker = @This();
 
-pub const Timing = struct {
-    close_ms: u32 = 1000,
-    open_ms: u32 = 2000,
-    unlock_pause_ms: u32 = 1100,
-    flash_rise_ms: u32 = 280,
-    flash_dim_ms: u32 = 1320,
-    fail_rise_ms: u32 = 220,
-    fail_dim_ms: u32 = 1500,
-    fingerprint_timeout_ms: u32 = 15000,
-};
+pub const Timing = @import("Timing.zig");
 
 pub const Phase = enum { idle, closing, locked, flashing, releasing, opening };
 
@@ -79,7 +70,7 @@ scene: *Scene,
 status: Status,
 status_content: Status.Content = .{},
 status_timer: Loop.Timer = undefined,
-timing: Timing = .{},
+timing: Timing,
 listener: ?Listener = null,
 
 phase: Phase = .idle,
@@ -125,7 +116,7 @@ fail_running_until: u64 = 0,
 flash_started_ns: u64 = 0,
 unlock_timer: Loop.Timer = undefined,
 
-pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const Context, scene: *Scene) !*Locker {
+pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const Context, scene: *Scene, timing: Timing) !*Locker {
     const locker = try gpa.create(Locker);
     errdefer gpa.destroy(locker);
     locker.* = .{
@@ -134,6 +125,7 @@ pub fn create(gpa: std.mem.Allocator, loop: *Loop, client: *Client, gfx: *const 
         .client = client,
         .gfx = gfx,
         .scene = scene,
+        .timing = timing,
         .auth = undefined,
         .status = try Status.init(gpa, gfx, Scene.default_output_format, .{}),
     };
@@ -393,7 +385,7 @@ fn lockListener(_: *ext.SessionLockV1, event: ext.SessionLockV1.Event, locker: *
             if (locker.phase == .closing and locker.progress.value < 1) {
                 const now = sys.monotonicNs();
                 const remaining = 1 - locker.progress.value;
-                locker.progress.run(now, &.{.{ .to = 1, .ms = @intFromFloat(@as(f32, @floatFromInt(locker.timing.close_ms)) * remaining), .ease = .in_out_cubic }});
+                locker.progress.run(now, &.{.{ .to = 1, .ms = @intFromFloat(@as(f32, @floatFromInt(locker.timing.doors_close_ms)) * remaining), .ease = .in_out_cubic }});
             }
             locker.kick();
             if (locker.listener) |l| l.locked(l.ctx);
@@ -433,7 +425,7 @@ fn beginRelease(locker: *Locker) void {
 
 fn startOpening(locker: *Locker, now: u64) void {
     locker.phase = .opening;
-    locker.progress.run(now, &.{.{ .to = 0, .ms = @intFromFloat(@as(f32, @floatFromInt(locker.timing.open_ms)) * locker.progress.value), .ease = .in_out_cubic }});
+    locker.progress.run(now, &.{.{ .to = 0, .ms = @intFromFloat(@as(f32, @floatFromInt(locker.timing.doors_open_ms)) * locker.progress.value), .ease = .in_out_cubic }});
     locker.kick();
 }
 
@@ -691,8 +683,8 @@ fn flashUnlock(locker: *Locker, now: u64) void {
     locker.glow_color = unlock_glow;
     locker.fail_running_until = 0;
     const steps = [_]anim.Step{
-        .{ .to = 1, .ms = locker.timing.flash_rise_ms, .ease = .out_cubic },
-        .{ .to = 0, .ms = locker.timing.flash_dim_ms, .ease = .out_quad },
+        .{ .to = 1, .ms = locker.timing.flashRiseMs(), .ease = .out_cubic },
+        .{ .to = 0, .ms = locker.timing.flashDimMs(), .ease = .out_quad },
     };
     locker.glow.run(now, &steps);
     locker.star_glow.run(now, &steps);
@@ -720,7 +712,7 @@ fn advance(locker: *Locker, now: u64) void {
             locker.phase = .locked;
             locker.createOverlays();
         },
-        .flashing => if (now - locker.flash_started_ns >= @as(u64, locker.timing.unlock_pause_ms) * std.time.ns_per_ms) {
+        .flashing => if (now - locker.flash_started_ns >= @as(u64, locker.timing.doors_open_at_ms) * std.time.ns_per_ms) {
             locker.createOverlays();
             locker.beginRelease();
         },
