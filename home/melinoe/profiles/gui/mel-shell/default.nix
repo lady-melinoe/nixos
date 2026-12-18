@@ -40,9 +40,9 @@ in
       doors_close_ms = ms "Lock: how long the doors take to close." 1000;
 
       flash_peak_at_ms = ms "Unlock: when the glow reaches full brightness (t=0 is password accepted)." 280;
-      flash_end_at_ms = ms "Unlock: when the glow has fully faded. Must be >= flash_peak_at_ms." 1600;
-      doors_open_at_ms = ms "Unlock: when the doors start opening. Overlaps the glow fade if earlier than flash_end_at_ms." 1100;
-      doors_open_ms = ms "Unlock: how long the doors take to open from fully closed." 2000;
+      flash_end_at_ms = ms "Unlock: when the glow has fully faded. Must be >= flash_peak_at_ms." 1500;
+      doors_open_at_ms = ms "Unlock: when the doors start opening. Overlaps the glow fade if earlier than flash_end_at_ms." 900;
+      doors_open_ms = ms "Unlock: how long the doors take to open from fully closed." 1600;
 
       fail_rise_ms = ms "Failed auth: glow rise time." 220;
       fail_dim_ms = ms "Failed auth: glow fade time, after the rise." 1500;
