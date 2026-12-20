@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  pkgs,
   ...
 }:
 let
@@ -51,7 +50,6 @@ in
   };
 
   config = {
-    services.openssh.settings.Banner = "${pkgs.writeText "ssh-banner" banner}";
     environment.etc.issue.text = banner;
   };
 }
