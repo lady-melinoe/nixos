@@ -2,17 +2,19 @@
   "nodes": {
     "assets": {
       "locked": {
+        "host": "gitlab.melinoe.net",
         "lastModified": 1797736099,
         "narHash": "sha256-QFYSvQsNa4wvpEWtmzlnjzBjwlFiXlKpzH+kgGIUb2E=",
-        "ref": "refs/heads/mommy",
+        "owner": "homelab",
+        "repo": "melinoe-assets",
         "rev": "ac44e44264945d061f09fdf141a98e29094b96af",
-        "revCount": 3,
-        "type": "git",
-        "url": "https://gitlab.melinoe.net/homelab/melinoe-assets.git"
+        "type": "gitlab"
       },
       "original": {
-        "type": "git",
-        "url": "https://gitlab.melinoe.net/homelab/melinoe-assets.git"
+        "host": "gitlab.melinoe.net",
+        "owner": "homelab",
+        "repo": "melinoe-assets",
+        "type": "gitlab"
       }
     },
     "crane": {
@@ -119,17 +121,19 @@
         ]
       },
       "locked": {
+        "host": "gitlab.melinoe.net",
         "lastModified": 1797736321,
         "narHash": "sha256-u/KmmTLEuC4Xy6ZzzKRN5Ya50E2nYdu3YpzdPkL2nQw=",
-        "ref": "refs/heads/mommy",
+        "owner": "homelab%2Fmel-nix-pkgs",
+        "repo": "mel-shell",
         "rev": "8fc07bad32df729c56f4b87cb5c4aff86ac543a3",
-        "revCount": 2,
-        "type": "git",
-        "url": "https://gitlab.melinoe.net/homelab/mel-nix-pkgs/mel-shell.git"
+        "type": "gitlab"
       },
       "original": {
-        "type": "git",
-        "url": "https://gitlab.melinoe.net/homelab/mel-nix-pkgs/mel-shell.git"
+        "host": "gitlab.melinoe.net",
+        "owner": "homelab%2Fmel-nix-pkgs",
+        "repo": "mel-shell",
+        "type": "gitlab"
       }
     },
     "melinoe-vpn-kmod": {
@@ -139,17 +143,19 @@
         ]
       },
       "locked": {
+        "host": "gitlab.ucc.asn.au",
         "lastModified": 1797162654,
         "narHash": "sha256-FUxmgKzuJCezhx3soS1VSdH5ZcnRDHpKZA/bN5nxg/k=",
-        "ref": "refs/heads/mommy",
+        "owner": "melinoe",
+        "repo": "melinoe-vpn-kmod",
         "rev": "8dafa6e03a024489d191fd370e97a036598ab0ed",
-        "revCount": 16,
-        "type": "git",
-        "url": "https://gitlab.ucc.asn.au/melinoe/melinoe-vpn-kmod.git"
+        "type": "gitlab"
       },
       "original": {
-        "type": "git",
-        "url": "https://gitlab.ucc.asn.au/melinoe/melinoe-vpn-kmod.git"
+        "host": "gitlab.ucc.asn.au",
+        "owner": "melinoe",
+        "repo": "melinoe-vpn-kmod",
+        "type": "gitlab"
       }
     },
     "nixpkgs": {

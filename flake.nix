@@ -23,16 +23,27 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    assets.url = "git+https://gitlab.melinoe.net/homelab/melinoe-assets.git";
+    assets = {
+      type = "gitlab";
+      host = "gitlab.melinoe.net";
+      owner = "homelab";
+      repo = "melinoe-assets";
+    };
 
     mel-shell = {
-      url = "git+https://gitlab.melinoe.net/homelab/mel-nix-pkgs/mel-shell.git";
+      type = "gitlab";
+      host = "gitlab.melinoe.net";
+      owner = "homelab%2Fmel-nix-pkgs";
+      repo = "mel-shell";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.assets.follows = "assets";
     };
 
     melinoe-vpn-kmod = {
-      url = "git+https://gitlab.ucc.asn.au/melinoe/melinoe-vpn-kmod.git";
+      type = "gitlab";
+      host = "gitlab.ucc.asn.au";
+      owner = "melinoe";
+      repo = "melinoe-vpn-kmod";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
