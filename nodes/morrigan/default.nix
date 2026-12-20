@@ -2,6 +2,7 @@
 {
   imports = [
     inputs.lanzaboote.nixosModules.lanzaboote
+    inputs.mel-shell.nixosModules.default
     ./gui.nix
     ./fingerprint.nix
     ./hardware.nix
@@ -9,8 +10,30 @@
     ./plymouth.nix
   ];
 
+  melinoe.mel-shell.fingerprint.enable = true;
+
   melinoe = {
-    home = [ ../../home/melinoe ];
+    home = [
+      ../../home/melinoe
+      inputs.mel-shell.homeModules.default
+      (
+        { pkgs, ... }:
+        let
+          term = cmd: "${pkgs.ghostty}/bin/ghostty --command=${cmd}";
+        in
+        {
+          melinoe.mel-shell = {
+            lock.fingerprint.enable = true;
+            commands = {
+              network = term "${pkgs.impala}/bin/impala";
+              bluetooth = term "${pkgs.bluetuith}/bin/bluetuith";
+              audio = term "${pkgs.pulsemixer}/bin/pulsemixer";
+              system_monitor = term "${pkgs.btop}/bin/btop";
+            };
+          };
+        }
+      )
+    ];
 
     disk = {
       device = "/dev/disk/by-id/nvme-CT2000P3PSSD8_2345E88426AC";

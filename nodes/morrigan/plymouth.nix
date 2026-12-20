@@ -1,10 +1,15 @@
-{ lib, pkgs, ... }:
+{
+  lib,
+  pkgs,
+  assets,
+  ...
+}:
 let
-  assets = ../../assets;
+  frameDir = assets.plymouthFrames;
 
   frames = lib.sort lib.lessThan (
     lib.filter (name: lib.hasPrefix "load" name && lib.hasSuffix ".png" name) (
-      builtins.attrNames (builtins.readDir assets)
+      builtins.attrNames (builtins.readDir frameDir)
     )
   );
 
@@ -12,10 +17,10 @@ let
     dir=$out/share/plymouth/themes/startup
     mkdir -p $dir
 
-    cp ${assets}/splash.png $dir/background.png
+    cp ${assets.splash} $dir/background.png
 
     i=0
-    for frame in ${lib.escapeShellArgs (map (name: "${assets}/${name}") frames)}; do
+    for frame in ${lib.escapeShellArgs (map (name: "${frameDir}/${name}") frames)}; do
       cp $frame $dir/frame$i.png
       i=$((i + 1))
     done

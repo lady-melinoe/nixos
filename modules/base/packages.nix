@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ pkgs, assets, ... }:
 {
   environment.enableAllTerminfo = true;
 
@@ -26,5 +26,5 @@
     tcpdump
   ];
 
-  environment.variables.MC_SKIN = "${../../assets/mc/dracula256.ini}";
+  environment.variables.MC_SKIN = "${assets.mcSkin}/dracula256.ini";
 }

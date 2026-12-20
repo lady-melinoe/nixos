@@ -2,6 +2,7 @@
   config,
   lib,
   inputs,
+  assets,
   ...
 }:
 let
@@ -20,6 +21,7 @@ in
     home-manager = {
       useGlobalPkgs = true;
       useUserPackages = true;
+      extraSpecialArgs = { inherit assets; };
       users.melinoe.imports = cfg;
     };
   };

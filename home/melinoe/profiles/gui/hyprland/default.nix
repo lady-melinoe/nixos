@@ -2,6 +2,7 @@
   config,
   lib,
   pkgs,
+  assets,
   ...
 }:
 let
@@ -63,6 +64,8 @@ in
         source = ./. + "/${baseNameOf path}";
       });
 
+  melinoe.mel-shell.commands.display = "${lib.getExe pkgs.ghostty} --command=${lib.getExe hyprmoncfg}";
+
   systemd.user.services.hyprmoncfgd = {
     Unit = {
       Description = "Hyprland monitor profile daemon (hyprmoncfgd)";
@@ -88,7 +91,7 @@ in
           map
             (monitor: {
               inherit monitor;
-              path = "${../../../../../assets/splash.png}";
+              path = "${assets.splash}";
             })
             [
               "eDP-1"

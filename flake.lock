@@ -1,5 +1,20 @@
 {
   "nodes": {
+    "assets": {
+      "locked": {
+        "lastModified": 1797736099,
+        "narHash": "sha256-QFYSvQsNa4wvpEWtmzlnjzBjwlFiXlKpzH+kgGIUb2E=",
+        "ref": "refs/heads/mommy",
+        "rev": "ac44e44264945d061f09fdf141a98e29094b96af",
+        "revCount": 3,
+        "type": "git",
+        "url": "https://gitlab.melinoe.net/homelab/melinoe-assets.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.melinoe.net/homelab/melinoe-assets.git"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1793836618,
@@ -94,6 +109,29 @@
         "type": "github"
       }
     },
+    "mel-shell": {
+      "inputs": {
+        "assets": [
+          "assets"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797736321,
+        "narHash": "sha256-u/KmmTLEuC4Xy6ZzzKRN5Ya50E2nYdu3YpzdPkL2nQw=",
+        "ref": "refs/heads/mommy",
+        "rev": "8fc07bad32df729c56f4b87cb5c4aff86ac543a3",
+        "revCount": 2,
+        "type": "git",
+        "url": "https://gitlab.melinoe.net/homelab/mel-nix-pkgs/mel-shell.git"
+      },
+      "original": {
+        "type": "git",
+        "url": "https://gitlab.melinoe.net/homelab/mel-nix-pkgs/mel-shell.git"
+      }
+    },
     "melinoe-vpn-kmod": {
       "inputs": {
         "nixpkgs": [
@@ -170,9 +208,11 @@
     },
     "root": {
       "inputs": {
+        "assets": "assets",
         "disko": "disko",
         "home-manager": "home-manager",
         "lanzaboote": "lanzaboote",
+        "mel-shell": "mel-shell",
         "melinoe-vpn-kmod": "melinoe-vpn-kmod",
         "nixpkgs": "nixpkgs",
         "nixpkgs-kernel": "nixpkgs-kernel"

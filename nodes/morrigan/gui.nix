@@ -75,19 +75,11 @@
 
   programs.dconf.enable = true;
 
-  security.pam.services.mel-shell = { };
-  security.pam.services.mel-shell.fprintAuth = false;
-  security.pam.services.mel-shell.nodelay = true;
-  security.pam.services.mel-shell-fprint = {
-    unixAuth = false;
-    fprintAuth = true;
-  };
   services.pipewire = {
     enable = true;
     alsa.enable = true;
     pulse.enable = true;
   };
-  services.upower.enable = true; # mel-shell battery
   hardware.sensor.iio.enable = true; # hyprmoncfgd auto-rotation
 
   hardware.bluetooth.enable = true; # bar's Bluetooth module (Quickshell.Bluetooth, bluetoothctl)

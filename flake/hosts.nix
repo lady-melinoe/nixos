@@ -12,6 +12,7 @@ lib.genAttrs hostNames (
   lib.nixosSystem {
     specialArgs = {
       inherit inputs melinoeLib;
+      assets = inputs.assets.assets;
       profiles = melinoeLib.namedFilesIn ../profiles;
     };
 
