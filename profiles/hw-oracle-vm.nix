@@ -19,4 +19,5 @@
   '';
 
   melinoe.melnode.inlineCrypto = true;
+  melinoe.banner.hardware = "Oracle VM.Standard.E2.1.Micro";
 }

@@ -7,6 +7,8 @@
   ];
 
   melinoe = {
+    banner.hardware = "SGI H2106-G7 (Supermicro H8QG6)";
+
     disk = {
       device = [
         {

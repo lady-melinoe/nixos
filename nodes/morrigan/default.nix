@@ -10,6 +10,10 @@
   ];
 
   melinoe.mel-shell.fingerprint.enable = true;
+  melinoe.banner = {
+    hardware = "Lenovo Yoga 14ARB7";
+    location = "???";
+  };
 
   systemd.services.plymouth-quit.after = [
     "hypr-session.service"

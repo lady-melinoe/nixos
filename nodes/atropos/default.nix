@@ -7,6 +7,8 @@
   ];
 
   melinoe = {
+    banner.location = "Equinix ME1 Probably, Oracle Cloud";
+
     build.remote = [
       "nephthys"
       "ceridwen"

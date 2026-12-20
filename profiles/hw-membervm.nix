@@ -12,6 +12,7 @@
     "sd_mod"
     "sr_mod"
   ];
+  melinoe.banner.hardware = "Virtual Machine";
   melinoe.plymouth.enable = true;
   boot.initrd.kernelModules = [ "bochs" ];
 }

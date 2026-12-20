@@ -7,6 +7,8 @@
   ];
 
   melinoe = {
+    banner.location = "UCC Machine Room, UCC Proxmox Cluster";
+
     build.remote = [
       "nephthys"
       "ceridwen"

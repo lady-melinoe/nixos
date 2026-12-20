@@ -11,6 +11,7 @@
     "sr_mod"
     "virtio_blk"
   ];
+  melinoe.banner.hardware = "Virtual Machine";
   melinoe.plymouth.enable = true;
   boot.initrd.kernelModules = [ "virtio_gpu" ];
 }

@@ -6,6 +6,8 @@
   ];
 
   melinoe = {
+    banner.location = "NextDC P1, Binary Lane Cloud";
+
     build.remote = [
       "nephthys"
       "ceridwen"

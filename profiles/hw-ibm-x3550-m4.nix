@@ -6,6 +6,7 @@
     "mpt3sas"
     "sd_mod"
   ];
+  melinoe.banner.hardware = "IBM System x3550 M4";
   melinoe.plymouth.enable = true;
   boot.initrd.kernelModules = [ "mgag200" ];
   boot.kernelModules = [ "kvm-intel" ];
