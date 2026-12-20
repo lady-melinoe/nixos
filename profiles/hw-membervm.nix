@@ -12,4 +12,6 @@
     "sd_mod"
     "sr_mod"
   ];
+  melinoe.plymouth.enable = true;
+  boot.initrd.kernelModules = [ "bochs" ];
 }

@@ -7,10 +7,14 @@
     ./fingerprint.nix
     ./hardware.nix
     ./overlays.nix
-    ./plymouth.nix
   ];
 
   melinoe.mel-shell.fingerprint.enable = true;
+
+  systemd.services.plymouth-quit.after = [
+    "hypr-session.service"
+    "tty-login.service"
+  ];
 
   melinoe = {
     home = [

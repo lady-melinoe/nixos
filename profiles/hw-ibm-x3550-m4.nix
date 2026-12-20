@@ -6,6 +6,8 @@
     "mpt3sas"
     "sd_mod"
   ];
+  melinoe.plymouth.enable = true;
+  boot.initrd.kernelModules = [ "mgag200" ];
   boot.kernelModules = [ "kvm-intel" ];
   hardware.cpu.intel.updateMicrocode = true;
 

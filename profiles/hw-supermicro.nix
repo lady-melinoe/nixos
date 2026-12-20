@@ -10,6 +10,8 @@
     "usbhid"
     "sd_mod"
   ];
+  melinoe.plymouth.enable = true;
+  boot.initrd.kernelModules = [ "mgag200" ];
   boot.kernelModules = [ "kvm-amd" ];
   hardware.cpu.amd.updateMicrocode = true;
 

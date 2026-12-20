@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   pkgs,
   assets,
@@ -39,24 +40,20 @@ let
   '';
 in
 {
-  boot = {
-    plymouth = {
-      enable = true;
-      theme = "startup";
-      themePackages = [ startupTheme ];
-    };
-    initrd = {
-      kernelModules = [ "amdgpu" ];
-    };
-    consoleLogLevel = 0;
-    kernelParams = [
-      "quiet"
-      "splash"
-    ];
-  };
+  options.melinoe.plymouth.enable = lib.mkEnableOption "the animated boot splash on the graphical console";
 
-  systemd.services.plymouth-quit.after = [
-    "hypr-session.service"
-    "tty-login.service"
-  ];
+  config = lib.mkIf config.melinoe.plymouth.enable {
+    boot = {
+      plymouth = {
+        enable = true;
+        theme = "startup";
+        themePackages = [ startupTheme ];
+      };
+      consoleLogLevel = 0;
+      kernelParams = [
+        "quiet"
+        "splash"
+      ];
+    };
+  };
 }

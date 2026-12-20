@@ -11,4 +11,6 @@
     "sr_mod"
     "virtio_blk"
   ];
+  melinoe.plymouth.enable = true;
+  boot.initrd.kernelModules = [ "virtio_gpu" ];
 }

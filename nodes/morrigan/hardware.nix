@@ -15,6 +15,9 @@
     "hid-playstation"
   ];
 
+  melinoe.plymouth.enable = true;
+  boot.initrd.kernelModules = [ "amdgpu" ];
+
   hardware.enableRedistributableFirmware = true;
   hardware.cpu.amd.updateMicrocode = true;
   hardware.graphics = {
