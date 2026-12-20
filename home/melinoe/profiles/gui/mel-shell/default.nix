@@ -37,12 +37,12 @@ in
     debug = lib.mkEnableOption "a debug build of mel-shell";
 
     lock.timing = {
-      doors_close_ms = ms "Lock: how long the doors take to close." 1000;
+      doors_close_ms = ms "Lock: how long the doors take to close." 600;
 
-      flash_peak_at_ms = ms "Unlock: when the glow reaches full brightness (t=0 is password accepted)." 280;
-      flash_end_at_ms = ms "Unlock: when the glow has fully faded. Must be >= flash_peak_at_ms." 1500;
-      doors_open_at_ms = ms "Unlock: when the doors start opening. Overlaps the glow fade if earlier than flash_end_at_ms." 900;
-      doors_open_ms = ms "Unlock: how long the doors take to open from fully closed." 1600;
+      flash_peak_at_ms = ms "Unlock: when the glow reaches full brightness (t=0 is password accepted)." 200;
+      flash_end_at_ms = ms "Unlock: when the glow has fully faded. Must be >= flash_peak_at_ms." 1000;
+      doors_open_at_ms = ms "Unlock: when the doors start opening. Overlaps the glow fade if earlier than flash_end_at_ms." 400;
+      doors_open_ms = ms "Unlock: how long the doors take to open from fully closed." 1200;
 
       fail_rise_ms = ms "Failed auth: glow rise time." 220;
       fail_dim_ms = ms "Failed auth: glow fade time, after the rise." 1500;
