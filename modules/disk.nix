@@ -4,7 +4,14 @@ let
   cfg = config.melinoe.disk;
 
   drives = map (
-    drive: if lib.isString drive then { path = drive; kind = "ssd"; } else drive
+    drive:
+    if lib.isString drive then
+      {
+        path = drive;
+        kind = "ssd";
+      }
+    else
+      drive
   ) (lib.toList cfg.device);
   devices = map (drive: drive.path) drives;
   rotational = lib.any (drive: drive.kind == "hdd") drives;
@@ -84,7 +91,9 @@ let
       "defaults"
       "subvolid=5"
     ];
-    subvolumes = lib.mapAttrs (_: subvolume: if isExternal subvolume then { } else subvolume) subvolumes;
+    subvolumes = lib.mapAttrs (
+      _: subvolume: if isExternal subvolume then { } else subvolume
+    ) subvolumes;
   };
 
   single.main = {
@@ -280,19 +289,21 @@ in
         message = "melinoe.disk.externalMounts.${mountpoint}: devices needs data, metadata and kind, and no subvolume";
       }) managedMounts
       ++ [
-      {
-        assertion = !multi || (cfg.boot == "bios" && cfg.extraPartitions == { });
-        message = "melinoe.disk: a multi-device array boots via bios grub and has no extra partitions";
-      }
+        {
+          assertion = !multi || (cfg.boot == "bios" && cfg.extraPartitions == { });
+          message = "melinoe.disk: a multi-device array boots via bios grub and has no extra partitions";
+        }
       ];
 
     boot.loader.grub.devices = lib.mkIf multi devices;
 
     fileSystems = lib.mkMerge [
       (lib.mkIf multi (
-        lib.genAttrs (
-          [ "/btrfs" ] ++ lib.mapAttrsToList (_: subvolume: subvolume.mountpoint) localSubvolumes
-        ) (_: { device = lib.mkForce "/dev/disk/by-label/${arrayLabel}"; })
+        lib.genAttrs
+          ([ "/btrfs" ] ++ lib.mapAttrsToList (_: subvolume: subvolume.mountpoint) localSubvolumes)
+          (_: {
+            device = lib.mkForce "/dev/disk/by-label/${arrayLabel}";
+          })
       ))
       (lib.mapAttrs (_: mount: {
         device = lib.mkForce "/dev/disk/by-label/${mount.label}";

@@ -6,16 +6,18 @@
   ...
 }:
 let
-  hyprmoncfg = pkgs.hyprmoncfg.overrideAttrs (finalAttrs: _: {
-    version = "1.30.5";
-    src = pkgs.fetchFromGitHub {
-      owner = "crmne";
-      repo = "hyprmoncfg";
-      tag = "v${finalAttrs.version}";
-      hash = "sha256-FgPG9IWedtPDcPnUX5TsYVPuE8O54tuPPqQ+V/aDGrg=";
-    };
-    vendorHash = "sha256-5Iihn5N/W0FYJi2R+7HSWkn7ua2o2iFi06+e8HKti+A=";
-  });
+  hyprmoncfg = pkgs.hyprmoncfg.overrideAttrs (
+    finalAttrs: _: {
+      version = "1.30.5";
+      src = pkgs.fetchFromGitHub {
+        owner = "crmne";
+        repo = "hyprmoncfg";
+        tag = "v${finalAttrs.version}";
+        hash = "sha256-FgPG9IWedtPDcPnUX5TsYVPuE8O54tuPPqQ+V/aDGrg=";
+      };
+      vendorHash = "sha256-5Iihn5N/W0FYJi2R+7HSWkn7ua2o2iFi06+e8HKti+A=";
+    }
+  );
 in
 {
   imports = [ ./lock.nix ];

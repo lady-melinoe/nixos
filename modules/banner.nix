@@ -8,14 +8,56 @@ let
   cfg = config.melinoe.banner;
 
   esc = builtins.fromJSON ''"\u001b"'';
-  colour = rgb: "${esc}[38;2;${rgb}m";
-  reset = "${esc}[0m";
-  blue = colour "91;206;250";
-  pink = colour "245;169;184";
-  white = colour "255;255;255";
+  csi = seq: "${esc}[${seq}";
+  col = n: csi "${toString n}G";
+  sgr = params: csi "${params}m";
+  reset = sgr "0";
+  wrapOff = csi "?7l";
+  wrapOn = csi "?7h";
+  clearEol = csi "K";
+
+  blue = {
+    indexed = "38;5;117";
+  };
+  pink = {
+    indexed = "38;5;211";
+  };
+  white = {
+    indexed = "38;5;231";
+  };
+
+  colour = c: sgr c.indexed;
+
+  widths = [
+    13
+    13
+    12
+    13
+    13
+  ];
+  colours = [
+    blue
+    pink
+    white
+    pink
+    blue
+  ];
 
   stars = n: lib.concatStrings (lib.replicate n "*");
-  border = "${blue}${stars 13}${pink}${stars 13}${white}${stars 12}${pink}${stars 13}${blue}${stars 13}${reset}";
+
+  sections =
+    let
+      offsets = lib.foldl' (acc: w: acc ++ [ ((lib.last acc) + w) ]) [ 1 ] widths;
+    in
+    lib.concatStrings (
+      lib.zipListsWith (
+        c: i: col (builtins.elemAt offsets i) + colour c + stars (builtins.elemAt widths i)
+      ) colours (lib.range 0 (lib.length widths - 1))
+    );
+
+  borderWidth = lib.foldl' builtins.add 0 widths;
+
+  border = wrapOff + sections + wrapOn + reset + col (borderWidth + 1) + clearEol;
 
   row = text: "* ${text}${lib.concatStrings (lib.replicate (60 - lib.stringLength text) " ")} *";
 
