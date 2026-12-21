@@ -22,13 +22,10 @@ const (
 	rtTableMain = 254
 )
 
-// hostOps is what the router does to the host: the device, the data plane's routes and the
-// kernel's.
 type hostOps interface {
 	Ready() bool
 	EnsureDevice() error
 	Peers() ([]uint32, error)
-	// PeerNexthop is the link-local address routes to a node go via.
 	PeerNexthop(peerID uint32) (string, bool)
 	EnsurePeer(peerID, mtu uint32) error
 	DestroyPeer(peerID uint32)
@@ -57,8 +54,8 @@ type reconcilerState struct {
 	kickCh          chan struct{}
 	reconMu         sync.Mutex
 	holdUntil       atomic.Int64
-	peerErr         map[uint32]string // why each node last failed to set up, under reconMu
-	deviceErr       string            // why the device last failed to set up, under reconMu
+	peerErr         map[uint32]string
+	deviceErr       string
 }
 
 func (s *reconcilerState) holding() bool { return time.Now().UnixNano() < s.holdUntil.Load() }
@@ -175,7 +172,6 @@ func (r *Router) reconcileOnce() (retry bool) {
 	}
 	for _, d := range wantDests {
 		if err := h.EnsurePeer(d, mtus[d]); err != nil {
-			// Retried with a growing backoff; a cause that keeps failing is logged once.
 			if msg := err.Error(); r.peerErr[d] != msg {
 				r.peerErr[d] = msg
 				r.node.log.Errorf("router: can't set up peerid %d (will retry): %v", d, err)
@@ -308,7 +304,6 @@ func (h *realHost) device() (dpproto.DeviceInfo, error) {
 	return h.r.dev, nil
 }
 
-// Peers lists the nodes set up on the device.
 func (h *realHost) Peers() ([]uint32, error) {
 	h.r.hostMu.Lock()
 	defer h.r.hostMu.Unlock()

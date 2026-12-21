@@ -1,6 +1,3 @@
-// Package dpproto is the contract between the control plane and a data plane: the operations a
-// data plane offers, and the types they carry. The data plane is the melinoe-vpn kernel module,
-// in package kmoddp.
 package dpproto
 
 import (
@@ -62,8 +59,7 @@ type DeviceSet struct {
 	ListenPort uint16
 	Fwmark     uint32
 	MTU        uint32
-	// IfName is the name of the device the data plane creates (at most 15 characters).
-	IfName string
+	IfName     string
 }
 
 type DeviceSetReply struct {
@@ -96,8 +92,6 @@ type LinkInfo struct {
 	MTU                   uint32
 }
 
-// DeviceInfo is the one network device of a data plane: a link layer whose addresses are node
-// ids (one byte), so a route's next hop resolves to the node it goes through.
 type DeviceInfo struct {
 	Name    string
 	IfIndex uint32

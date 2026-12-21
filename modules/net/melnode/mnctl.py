@@ -1,18 +1,4 @@
 #!/usr/bin/env python3
-"""mnctl: read-only CLI for melnode's introspection API.
-
-    mnctl <links|routes> [-a] [<ip or hostname>[:port]]
-
-  links   one line per melnode link, akin to `vtysh -c 'show bfd peers brief'`
-  routes  one row per prefix (winning owner + best path), akin to `vtysh -c 'show ip bgp'`;
-          -a also lists alternate paths
-
-With no target, talks to the local node over its control socket
-(/run/melnode/control.sock), falling back to its local TCP API on 127.0.0.1
-if the socket isn't accessible to this user. With a target, talks to that
-node's read-only TCP introspection API (default port 60198), so any node can
-show any other node's view. Only GETs are ever sent.
-"""
 
 import argparse
 import http.client
@@ -40,7 +26,6 @@ class UnixHTTPConnection(http.client.HTTPConnection):
 
 
 def split_target(target):
-    """'host', 'host:port', '1.2.3.4:port', '[v6]:port', bare v6 -> (host, port)."""
     if target.startswith("["):
         host, _, rest = target[1:].partition("]")
         if rest.startswith(":"):
@@ -124,7 +109,6 @@ def fmt_bytes(n):
 
 
 def table(rows, headers, aligns=None):
-    """Plain fixed-width table. Cells are (text, colored_text|None)."""
     aligns = aligns or ["<"] * len(headers)
     cells = [[c if isinstance(c, tuple) else (str(c), None) for c in r] for r in rows]
     widths = [len(h) for h in headers]
@@ -196,7 +180,6 @@ def cmd_routes(client, show_all):
     paths_to = {r["dest"]: r["paths"] for r in routes}
 
     def path_row(net, owner, path, is_best, also=""):
-        """One table row. Owner is the node originating this path."""
         return [
             "*>" if is_best else "* ",
             net,

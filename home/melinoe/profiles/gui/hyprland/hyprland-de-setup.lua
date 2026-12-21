@@ -12,7 +12,6 @@ hl.env("QT_WAYLAND_DISABLE_WINDOWDECORATION", "1")
 hl.env("GDK_SCALE",                       tostring(scale))
 hl.env("GTK_THEME",                       "Dracula-dark")
 
--- hyprpaper, hypridle, mako and hyprpolkitagent are systemd user services, not started here
 hl.on("hyprland.start", function()
     hl.exec_cmd("activate-linux")
 end)

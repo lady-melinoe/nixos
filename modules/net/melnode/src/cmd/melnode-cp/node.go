@@ -18,7 +18,6 @@ type Node struct {
 
 	device dpproto.DeviceSet
 
-	// dial opens a data plane; tests replace it.
 	dial    func(onPunt func(dpproto.Punt), onLiveness func(dpproto.LivenessEvent)) (dpproto.Datapath, error)
 	verbose bool
 

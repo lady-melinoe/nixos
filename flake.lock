@@ -122,11 +122,11 @@
       },
       "locked": {
         "host": "gitlab.melinoe.net",
-        "lastModified": 1797812897,
-        "narHash": "sha256-6UTmsbkfWKrF/D50bzQt8cg7ndHKZ2Y0hYapGewBGWc=",
+        "lastModified": 1797813633,
+        "narHash": "sha256-ppSAVYu06mUUBt0bK5KMh9M5TneHtnJaywWLZrDGS2U=",
         "owner": "homelab%2Fmel-nix-pkgs",
         "repo": "mel-shell",
-        "rev": "ae2e38858d7fb9892dbd1652fb17da527730fa7a",
+        "rev": "fbe1a6717c48ca31ceeabd94c0c3c6a7ccd34d88",
         "type": "gitlab"
       },
       "original": {
@@ -144,11 +144,11 @@
       },
       "locked": {
         "host": "gitlab.ucc.asn.au",
-        "lastModified": 1797162654,
-        "narHash": "sha256-FUxmgKzuJCezhx3soS1VSdH5ZcnRDHpKZA/bN5nxg/k=",
+        "lastModified": 1797813653,
+        "narHash": "sha256-AqInZBb+eYmpUydRV/4nwpx/czm2fEsvK8qSNJvvgCs=",
         "owner": "melinoe",
         "repo": "melinoe-vpn-kmod",
-        "rev": "8dafa6e03a024489d191fd370e97a036598ab0ed",
+        "rev": "47170bcc08c3307aa336a83536387ae2405cdf6a",
         "type": "gitlab"
       },
       "original": {

@@ -10,7 +10,6 @@ let
   nodes = config.melinoe.cluster.nodes;
   self = config.networking.hostName;
 
-  # nix has no base64 builtin: https://github.com/NixOS/nix/issues/16117
   base64 =
     text:
     builtins.readFile (

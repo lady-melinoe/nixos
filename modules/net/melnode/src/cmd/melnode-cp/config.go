@@ -29,8 +29,6 @@ type Config struct {
 	MTU              int    `toml:"mtu"`
 	Fwmark           int    `toml:"fwmark"`
 
-	// Interface is the name of the one network device. Every route to a node goes through it, via
-	// the node'"'"'s link-local address fe80::<id>, which the data plane maps to the node'"'"'s id.
 	Interface string `toml:"interface"`
 
 	PeerTableBase  int    `toml:"peerTableBase"`

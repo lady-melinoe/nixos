@@ -1,6 +1,3 @@
-// Package kmoddp is the data plane on the melinoe-vpn kernel module: dpproto.Datapath over its
-// generic netlink family. The netlink socket owns the device: when it closes, however the
-// process exits, the kernel deletes the device, and peers see the node go down.
 package kmoddp
 
 import (
@@ -120,10 +117,6 @@ const (
 	kindForwardable = 2
 )
 
-// linkDirectProto is a control proto melnode-cp sends to and receives from adjacent nodes: its
-// version is byte 0 of its payload, and each version it speaks says where its length is
-// (big-endian, from the start of the payload), so the kernel cuts frames to it and drops
-// versions melnode-cp does not speak.
 type linkDirectProto struct {
 	proto    uint8
 	versions []protoVersion
@@ -137,8 +130,6 @@ type protoVersion struct {
 // path-vector version 2: version, flags, then the message's whole length; a 24-byte header.
 var linkDirectProtos = []linkDirectProto{{proto: 2, versions: []protoVersion{{version: 2, lenOff: 2, lenSize: 2, minLen: 24}}}}
 
-// Config: callbacks for what the kernel sends up. They run on the reader goroutine and must
-// not block.
 type Config struct {
 	OnPunt     func(dpproto.Punt)
 	OnLiveness func(dpproto.LivenessEvent)
@@ -162,7 +153,6 @@ type DP struct {
 
 var _ dpproto.Datapath = (*DP)(nil)
 
-// Open connects to the module. Nothing exists in the kernel until DeviceSet.
 func Open(cfg Config) (*DP, error) {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
@@ -223,7 +213,6 @@ func (d *DP) fail(err error) {
 	})
 }
 
-// Close closes the socket, and with it the device.
 func (d *DP) Close() {
 	d.c.close()
 	d.fail(errors.New("kmoddp: closed"))
@@ -263,8 +252,6 @@ func (d *DP) ready() error {
 	return nil
 }
 
-// DeviceSet creates the device, owned by this connection, and registers melnode-cp's
-// control protos. Called again with the same configuration it returns the public key.
 func (d *DP) DeviceSet(m dpproto.DeviceSet) (dpproto.DeviceSetReply, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -479,7 +466,6 @@ func (d *DP) RouteList() ([]dpproto.Route, error) {
 	return out, nil
 }
 
-// Inject sends a control frame to an adjacent node (a link-direct proto).
 func (d *DP) Inject(m dpproto.Inject) error {
 	if len(m.Payload) > dpproto.MaxControlPayload {
 		return dpproto.Errorf(dpproto.CodeInvalid, "payload of %d bytes is too long", len(m.Payload))
@@ -508,7 +494,6 @@ func (d *DP) LivenessForce(m dpproto.LivenessForce) error {
 	return wrap(err, "liveness of link %d", m.Link)
 }
 
-// Stats: the module keeps the device's own counters (ip -s link); none of its own yet.
 func (d *DP) Stats() ([]dpproto.Stat, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -63,7 +63,6 @@ func (s *dpSession) worker(n *Node) {
 	}
 }
 
-// syncLiveness re-reads every link's liveness state from the data plane, in case an event was lost.
 func (s *dpSession) syncLiveness(n *Node) {
 	tick := time.NewTicker(livenessSyncInterval)
 	defer tick.Stop()

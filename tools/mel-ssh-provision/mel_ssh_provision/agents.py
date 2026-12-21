@@ -10,13 +10,6 @@ from .errors import ProvisionError
 
 
 class CaAgents:
-    """Ephemeral ssh-agents holding CA keys.
-
-    Each agent is only ever reached through env(), never through this
-    process's own SSH_AUTH_SOCK, so ssh logins to hosts keep using the
-    invoking user's agent and can never offer a CA key.
-    """
-
     def __init__(self) -> None:
         self._socks: dict[str, str] = {}
         self._pids: list[int] = []

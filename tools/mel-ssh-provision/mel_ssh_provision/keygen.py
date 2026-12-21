@@ -21,7 +21,6 @@ def sign(
     serial: int | None = None,
     options: list[str] = (),
 ) -> bytes:
-    """Sign pubkey with the CA key held in its agent and return the certificate."""
     with tempfile.TemporaryDirectory() as tmp:
         pubfile = Path(tmp) / "key.pub"
         pubfile.write_bytes(pubkey)
@@ -66,7 +65,6 @@ class CertInfo:
 
 
 def describe(cert: bytes) -> CertInfo:
-    """Parse `ssh-keygen -L` output for a certificate."""
     with tempfile.TemporaryDirectory() as tmp:
         certfile = Path(tmp) / "cert.pub"
         certfile.write_bytes(cert)
@@ -122,13 +120,8 @@ def describe(cert: bytes) -> CertInfo:
 def policy_options(
     forced_command: str | None, extensions: list[str], critical: list[str] = ()
 ) -> list[str]:
-    """ssh-keygen -O arguments for a policy.
-
-    "clear" is needed because ssh-keygen otherwise adds its default extensions,
-    and a forced command with no extensions must really mean none.
-    """
     return [
-        "clear",
+        "clear",  # drop ssh-keygen's default extensions, so none really means none
         *([f"force-command={forced_command}"] if forced_command else []),
         *critical,
         *extensions,
@@ -150,7 +143,6 @@ def _wire_string(data: bytes) -> bytes:
 
 
 def public_key_of(cert: bytes) -> str:
-    """The plain public key line embedded in a certificate."""
     parts = cert.decode().splitlines()[0].strip().split(None, 2)
     if len(parts) < 2:
         raise ProvisionError("could not parse certificate public key line")

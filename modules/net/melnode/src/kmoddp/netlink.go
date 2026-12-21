@@ -1,8 +1,5 @@
 package kmoddp
 
-// A small generic netlink client: one socket, requests matched to replies by sequence
-// number, and the kernel's unsolicited messages (sequence 0) handed to a callback.
-
 import (
 	"encoding/binary"
 	"errors"
@@ -27,7 +24,6 @@ const (
 
 func align4(n int) int { return (n + 3) &^ 3 }
 
-// attrs builds a netlink attribute list.
 type attrs []byte
 
 func (a attrs) add(typ uint16, val []byte) attrs {
@@ -57,7 +53,6 @@ func (a attrs) u32(typ uint16, v uint32) attrs {
 }
 func (a attrs) str(typ uint16, s string) attrs { return a.add(typ, append([]byte(s), 0)) }
 
-// parsed is one message's attributes; multi-valued ones (nests repeated) keep every value.
 type parsed map[uint16][][]byte
 
 func parseAttrs(b []byte) parsed {
@@ -112,7 +107,6 @@ func (p parsed) u64(t uint16) uint64 {
 	return 0
 }
 
-// msg is one generic netlink message from the kernel.
 type msg struct {
 	cmd   uint8
 	attrs parsed
@@ -136,7 +130,6 @@ type conn struct {
 	readErr  error
 }
 
-// errnoError is a request the kernel refused.
 type errnoError struct {
 	errno unix.Errno
 	msg   string
@@ -198,8 +191,6 @@ func (c *conn) close() {
 	unix.Close(c.fd)
 }
 
-// request sends a command and waits for everything it brings back (replies, then the ack or
-// the end of a dump).
 func (c *conn) request(cmd uint8, flags uint16, a attrs) ([]msg, error) {
 	if c.closed.Load() {
 		return nil, errors.New("netlink: closed")
@@ -264,8 +255,6 @@ func (c *conn) read() {
 			if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINTR) {
 				continue
 			}
-			// Our receive buffer overflowed: events were lost, the kernel's state is still
-			// right (liveness events carry a sequence number to tell).
 			if errors.Is(err, unix.ENOBUFS) {
 				continue
 			}
@@ -299,7 +288,6 @@ func (c *conn) parse(b []byte) {
 		case typ == unix.NLMSG_DONE:
 			c.finish(seq, nil)
 		case len(body) >= genlHdrLen:
-			// A copy: the attributes are slices of it, and the read buffer is reused.
 			body = append([]byte(nil), body...)
 			m := msg{cmd: body[0], attrs: parseAttrs(body[genlHdrLen:])}
 			if seq == 0 {
@@ -321,7 +309,6 @@ func (c *conn) parse(b []byte) {
 	}
 }
 
-// extackMsg is the kernel's error message in an NLMSG_ERROR, if it sent one.
 func extackMsg(body []byte) string {
 	// error(4) + the request's header (16) + extended ack attributes (we sent no payload
 	// back: NETLINK_CAP_ACK is off, so the whole request follows; skip it).

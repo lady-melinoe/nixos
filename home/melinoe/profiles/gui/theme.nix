@@ -8,15 +8,12 @@ let
   gtkCss = ''
     /* No (default) title bar on wayland */
     headerbar.default-decoration {
-      /* You may need to tweak these values depending on your GTK theme */
       margin-bottom: 50px;
       margin-top: -100px;
     }
 
-    /* rm -rf window shadows */
-    window.csd,             /* gtk4? */
+    window.csd,
     window.csd decoration {
-      /* gtk3 */
       box-shadow: none;
     }
   '';

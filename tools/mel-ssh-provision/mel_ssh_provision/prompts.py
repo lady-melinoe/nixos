@@ -33,7 +33,6 @@ def prompt_yes_no(message: str, default: bool = False) -> bool:
 
 
 def parse_extension_selection(value: str, extensions: list[str]) -> list[str]:
-    """Parse n/y, numbers, comma-separated numbers and numeric ranges."""
     value = value.strip().lower()
     if value in ("", "n", "none"):
         return []

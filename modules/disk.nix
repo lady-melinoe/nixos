@@ -38,7 +38,6 @@ let
     size = "2M";
   };
 
-  # btrfs applies these per filesystem, so a single spinner makes the whole array rotational
   profileFor =
     rotational:
     if rotational then

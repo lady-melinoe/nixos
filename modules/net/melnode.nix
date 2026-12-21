@@ -12,12 +12,9 @@ let
   net = config.melinoe.net;
   cluster = config.melinoe.cluster;
 
-  # The one network device: every route to another node goes through it.
   interface = net.meshInterface;
   controlSocket = "/run/melnode/control.sock";
 
-  # The control plane (userspace), and the data plane: the melinoe-vpn kernel module, which the
-  # control plane drives over its generic netlink family.
   package = pkgs.buildGoModule {
     pname = "melnode-cp";
     version = "0.1.0";

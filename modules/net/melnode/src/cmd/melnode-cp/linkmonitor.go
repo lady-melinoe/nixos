@@ -60,9 +60,6 @@ func (d diag) String() string {
 
 const livenessProto = 1
 
-// LinkMonitor mirrors the data plane's liveness session for one link. The data plane runs
-// the protocol (sending, timers, the state machine); this keeps the last state it reported,
-// passes local decisions to it, and tells the path vector when the link comes up or goes down.
 type LinkMonitor struct {
 	link *Link
 
@@ -118,8 +115,6 @@ func (m *LinkMonitor) Stop() {
 	m.mu.Unlock()
 }
 
-// AdminDown tells the peer we are going away and takes the link down here at once: the data
-// plane is about to be closed, so its event may never be read.
 func (m *LinkMonitor) AdminDown() {
 	m.force(linkStateAdminDown, diagAdminDown)
 	m.cbMu.Lock()
@@ -127,8 +122,6 @@ func (m *LinkMonitor) AdminDown() {
 	m.applyLocked(linkStateAdminDown, diagAdminDown)
 }
 
-// transitionTo passes a local decision, such as a path-vector timeout, to the data plane. The
-// mirror follows when the data plane reports the change.
 func (m *LinkMonitor) transitionTo(next linkState, d diag) {
 	m.force(next, d)
 }
@@ -144,9 +137,6 @@ func (m *LinkMonitor) force(next linkState, d diag) {
 	}
 }
 
-// onEvent takes a state the data plane reported, by event or by resync. Anything older than what
-// was already applied is dropped. A resync that finds changes we never saw, with the state back
-// where it was, means the link flapped: replay a Down so the path vector resets its session.
 func (m *LinkMonitor) onEvent(ev dpproto.LivenessEvent, resync bool) {
 	if ev.State > uint8(linkStateAdminDown) {
 		return

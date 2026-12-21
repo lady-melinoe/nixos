@@ -9,7 +9,6 @@ from .settings import DEFAULT_EXTENSIONS, USER_CA_KEY
 
 
 def read_key_material(identity: str | None) -> bytes:
-    """A public key or certificate from a path, or from stdin for "-" or nothing."""
     if identity and identity != "-":
         path = Path(identity)
         if not path.is_file():
