@@ -122,11 +122,11 @@
       },
       "locked": {
         "host": "gitlab.melinoe.net",
-        "lastModified": 1797736321,
-        "narHash": "sha256-u/KmmTLEuC4Xy6ZzzKRN5Ya50E2nYdu3YpzdPkL2nQw=",
+        "lastModified": 1797812897,
+        "narHash": "sha256-6UTmsbkfWKrF/D50bzQt8cg7ndHKZ2Y0hYapGewBGWc=",
         "owner": "homelab%2Fmel-nix-pkgs",
         "repo": "mel-shell",
-        "rev": "8fc07bad32df729c56f4b87cb5c4aff86ac543a3",
+        "rev": "ae2e38858d7fb9892dbd1652fb17da527730fa7a",
         "type": "gitlab"
       },
       "original": {

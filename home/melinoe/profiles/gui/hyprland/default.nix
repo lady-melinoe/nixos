@@ -39,7 +39,6 @@ in
     playerctl
     brightnessctl
     activate-linux
-    dotool
     hyprmoncfg
 
     qt6Packages.qt6ct
