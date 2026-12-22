@@ -221,6 +221,7 @@ in
     boot.extraModprobeConfig = lib.mkIf cfg.inlineCrypto "options melinoe-vpn inline_crypto=1";
     services.udev.extraRules = ''
       ACTION=="add", SUBSYSTEM=="net", KERNEL=="${interface}", RUN+="${pkgs.ethtool}/bin/ethtool -K $name rx-udp-gro-forwarding on"
+      ACTION=="add", SUBSYSTEM=="net", KERNEL=="${interface}", RUN+="${pkgs.procps}/bin/sysctl -qw net.ipv4.conf.%k.accept_local=1"
     '';
 
     # Let applications on the far side of mel0 take socket buffers big enough for
