@@ -121,16 +121,9 @@ let
     };
   };
 
-  afterInetSetup = {
-    after = [
-      "network.target"
-      "melinoe-inet-setup.service"
-    ];
-    wants = [
-      "network.target"
-      "melinoe-inet-setup.service"
-    ];
-  };
+  moduleOptions =
+    lib.optional cfg.inlineCrypto "inline_crypto=1"
+    ++ lib.optional (cfg.workerSocket != null) "socket=${toString cfg.workerSocket}";
 in
 {
   options.melinoe.melnode = {
@@ -174,9 +167,19 @@ in
       default = false;
       description = ''
         Have the kernel module encrypt and decrypt in the context that hands it a packet, instead
-        of on its worker threads. Worth it on small VMs under a hypervisor CPU cap, where every
-        handoff to another vCPU costs out of the same budget (about +10% on Oracle's E2.1.Micro).
-        Read when the module loads.
+        of on its worker threads. Only for nodes with a single core (about +10% on Oracle's
+        E2.1.Micro). Read when the module loads.
+      '';
+    };
+
+    workerSocket = mkOption {
+      type = types.nullOr types.ints.unsigned;
+      default = null;
+      example = 0;
+      description = ''
+        Keep the kernel module's worker threads on this physical CPU socket; null uses them all.
+        Can speed up direct TCP on multi-socket nodes, but slows down forwarding. Conflicts with
+        inlineCrypto. Read when the module loads, which fails if the node has no such socket.
       '';
     };
 
@@ -218,7 +221,9 @@ in
   config = lib.mkIf cfg.enable {
     boot.extraModulePackages = [ kmod ];
     boot.kernelModules = [ "melinoe-vpn" ];
-    boot.extraModprobeConfig = lib.mkIf cfg.inlineCrypto "options melinoe-vpn inline_crypto=1";
+    boot.extraModprobeConfig = lib.mkIf (
+      moduleOptions != [ ]
+    ) "options melinoe-vpn ${lib.concatStringsSep " " moduleOptions}";
     services.udev.extraRules = ''
       ACTION=="add", SUBSYSTEM=="net", KERNEL=="${interface}", RUN+="${pkgs.ethtool}/bin/ethtool -K $name rx-udp-gro-forwarding on"
       ACTION=="add", SUBSYSTEM=="net", KERNEL=="${interface}", RUN+="${pkgs.procps}/bin/sysctl -qw net.ipv4.conf.%k.accept_local=1"
@@ -237,7 +242,13 @@ in
       "net.ipv4.tcp_wmem" = lib.mkDefault "4096 16384 33554432";
     };
 
-    assertions = lib.concatLists (
+    assertions = [
+      {
+        assertion = !(cfg.inlineCrypto && cfg.workerSocket != null);
+        message = "melinoe.melnode: inlineCrypto and workerSocket cannot both be set.";
+      }
+    ]
+    ++ lib.concatLists (
       lib.mapAttrsToList (
         name: peer:
         let
@@ -288,14 +299,17 @@ in
 
       melnode-cp = lib.mkMerge [
         service
-        afterInetSetup
         {
           description = "melnode control plane (liveness, path-vector routing, per-node policy routing, prefix advertisement)";
           after = [
+            "network.target"
+            "melinoe-inet-setup.service"
             "melinoe-uplink-routes.service"
             "nftables.service"
           ];
           wants = [
+            "network.target"
+            "melinoe-inet-setup.service"
             "melinoe-uplink-routes.service"
             "nftables.service"
           ];

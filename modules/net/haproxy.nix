@@ -108,6 +108,29 @@ let
       ) cfg.backends
       ++ [ "    source ${config.melinoe.node.address}" ]
     );
+
+  mailListeners = lib.optionals (cfg.mail.address != null) cfg.mail.ports;
+
+  renderMail =
+    port:
+    let
+      checked = lib.head mailListeners;
+    in
+    lib.concatStringsSep "\n" (
+      [
+        "listen mail_${toString port}"
+        "    bind *:${toString port}"
+        "    timeout client 35m"
+        "    timeout server 35m"
+      ]
+      ++ lib.optional (port == 25) "    option smtpchk EHLO ${config.networking.hostName}"
+      ++ [
+        "    source ${config.melinoe.node.address}"
+        "    server mail ${cfg.mail.address}:${toString (port + cfg.mail.proxyPortOffset)} send-proxy-v2 ${
+              if port == checked then "check" else "track mail_${toString checked}/mail"
+            }"
+      ]
+    );
 in
 {
   options.melinoe.haproxy = {
@@ -141,6 +164,28 @@ in
         description = "Path whose JSON response must contain status OK.";
       };
     };
+    mail = {
+      address = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Address of the mail server, or null to not proxy mail.";
+      };
+      ports = mkOption {
+        type = types.listOf types.port;
+        default = [
+          25
+          465
+          993
+          4190
+        ];
+        description = "Mail ports to listen on.";
+      };
+      proxyPortOffset = mkOption {
+        type = types.int;
+        default = 10000;
+        description = "Added to a mail port to get the mail server's PROXY protocol port.";
+      };
+    };
     proxyProtocolSources = mkOption {
       type = types.listOf types.str;
       default = [ ];
@@ -152,7 +197,7 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    melinoe.firewall.openPorts.tcp = map (frontend: frontend.port) frontends;
+    melinoe.firewall.openPorts.tcp = map (frontend: frontend.port) frontends ++ mailListeners;
 
     systemd.services.haproxy = melinoeLib.afterMeshAddress;
 
@@ -181,6 +226,8 @@ in
         ${renderBackend "be_http" proxyHttp}
 
         ${renderBackend "be_https" proxyHttps}
+
+        ${lib.concatMapStringsSep "\n\n" renderMail mailListeners}
       '';
     };
   };

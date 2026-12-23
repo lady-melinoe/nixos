@@ -31,9 +31,6 @@ type Node struct {
 	dpc    atomic.Pointer[dpHandle]
 	pubkey atomic.Pointer[[32]byte]
 
-	childMu sync.Mutex
-	child   chan struct{}
-
 	introspectMu sync.Mutex
 }
 

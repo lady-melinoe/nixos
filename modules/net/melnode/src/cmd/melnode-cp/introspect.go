@@ -94,8 +94,6 @@ func phaseName(p uint8) string {
 	return fmt.Sprintf("phase-%d", p)
 }
 
-func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
-
 func (l *Link) linkInfo(dp *dpproto.LinkInfo) linkInfo {
 	m := l.monitor
 	m.mu.Lock()

@@ -144,11 +144,11 @@
       },
       "locked": {
         "host": "gitlab.ucc.asn.au",
-        "lastModified": 1797813653,
-        "narHash": "sha256-AqInZBb+eYmpUydRV/4nwpx/czm2fEsvK8qSNJvvgCs=",
+        "lastModified": 1798060644,
+        "narHash": "sha256-vdKTweq41SFgcdRBZbSDWpm/gshCHdmykSLa5yLfWAw=",
         "owner": "melinoe",
         "repo": "melinoe-vpn-kmod",
-        "rev": "47170bcc08c3307aa336a83536387ae2405cdf6a",
+        "rev": "2d4b6dc4c00d887044b43fa53fb17b3362278372",
         "type": "gitlab"
       },
       "original": {

@@ -89,8 +89,8 @@ func (c *Config) privateKey() ([32]byte, error) {
 }
 
 func (c *Config) validate() error {
-	if c.LocalID < 0 || c.LocalID > 255 {
-		return fmt.Errorf("localID must be 0-255, got %d", c.LocalID)
+	if c.LocalID < 1 || c.LocalID > 255 {
+		return fmt.Errorf("localID must be 1-255, got %d", c.LocalID)
 	}
 	if c.LocalPort <= 0 || c.LocalPort > 65535 {
 		return fmt.Errorf("localPort must be a valid port, got %d", c.LocalPort)
@@ -138,8 +138,8 @@ func (c *Config) validate() error {
 	seenLinks := map[int]bool{}
 	seenKeys := map[[32]byte]int{}
 	for _, l := range c.Links {
-		if l.PeerID < 0 || l.PeerID > 255 {
-			return fmt.Errorf("[[link]] peerid must be 0-255, got %d", l.PeerID)
+		if l.PeerID < 1 || l.PeerID > 255 {
+			return fmt.Errorf("[[link]] peerid must be 1-255, got %d", l.PeerID)
 		}
 		if l.PeerID == c.LocalID {
 			return fmt.Errorf("[[link]] peerid %d is this node itself", l.PeerID)

@@ -79,18 +79,6 @@ func newLinkMonitor(link *Link) *LinkMonitor {
 	return &LinkMonitor{link: link, state: linkStateDown, stateSince: time.Now()}
 }
 
-func (m *LinkMonitor) IsAlive() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.state == linkStateUp
-}
-
-func (m *LinkMonitor) State() linkState {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.state
-}
-
 func (m *LinkMonitor) SetOnStateChange(fn func(link *Link, next linkState)) {
 	m.mu.Lock()
 	m.onStateChange = fn

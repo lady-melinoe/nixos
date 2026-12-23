@@ -9,6 +9,7 @@
         address = config.melinoe.cluster.vms.npmalt.address;
       };
     };
+    mail.address = config.melinoe.cluster.vms.mailv2.address;
     proxyProtocolSources = [ "192.168.11.2" ];
   };
 }

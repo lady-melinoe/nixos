@@ -47,13 +47,6 @@ func newRouter(node *Node, localID uint32, identityPrefix *pvPrefix, policy *pee
 	return r
 }
 
-func (r *Router) LookupRoute(dstPeerID uint32) (nhid uint32, ok bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	nhid, ok = r.routeTable[dstPeerID]
-	return
-}
-
 func nodeNexthop(id uint32) string {
 	return netip.AddrFrom16([16]byte{0xfe, 0x80, 14: byte(id >> 8), 15: byte(id)}).String()
 }
