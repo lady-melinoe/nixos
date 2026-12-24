@@ -124,6 +124,7 @@ let
       (chain "prerouting" ([
         "type filter hook prerouting priority raw; policy accept;"
         "iifname $uplink_ifs ip saddr ${cluster.networks.mesh} drop"
+        "iifname $uplink_ifs ip daddr ${cluster.networks.mesh} drop"
       ]))
     ])
 
