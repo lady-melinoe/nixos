@@ -107,6 +107,7 @@ func (n *Node) runSessions(stop <-chan struct{}) {
 		if err != nil {
 			if msg := err.Error(); msg != lastErr {
 				n.log.Errorf("data plane: %v (retrying)", err)
+				n.notify(fmt.Sprintf("STATUS=waiting for the data plane: %v", err))
 				lastErr = msg
 			}
 			select {
@@ -124,6 +125,7 @@ func (n *Node) runSessions(stop <-chan struct{}) {
 		select {
 		case <-sess.cl.Done():
 			n.log.Errorf("data plane session lost: %v", sess.cl.Err())
+			n.notify("STATUS=data plane session lost, reattaching")
 			n.detach(sess, true)
 		case <-stop:
 			n.detach(sess, false)

@@ -315,6 +315,7 @@ in
           ];
           stopIfChanged = false;
           serviceConfig = {
+            Type = "notify";
             ExecStart = "${package}/bin/melnode-cp -config ${controlPlaneConfig}";
             RuntimeDirectory = "melnode";
           };

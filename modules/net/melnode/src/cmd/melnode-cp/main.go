@@ -72,6 +72,7 @@ func main() {
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	sig := <-sigCh
 	log.Printf("received %v, shutting down", sig)
+	node.notify("STOPPING=1")
 
 	close(stop)
 	<-sessionsDone

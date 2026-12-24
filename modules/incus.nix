@@ -44,7 +44,14 @@ in
         package = incus;
         softDaemonRestart = true;
       };
-      systemd.services.incus = melinoeLib.afterMeshAddress;
+      systemd.services.incus = melinoeLib.afterMeshAddress // {
+        serviceConfig = {
+          IOAccounting = true;
+          ExecStartPost = lib.mkBefore [
+            "-+${pkgs.runtimeShell} -c 'echo promote-to-rt > /sys/fs/cgroup/system.slice/incus.service/io.prio.class'"
+          ];
+        };
+      };
       melinoe.firewall = {
         nodePorts.tcp = [ 8008 ];
         openPorts.tcp = [ 8069 ];

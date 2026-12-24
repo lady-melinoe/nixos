@@ -43,10 +43,13 @@ in
 
   afterMeshAddress =
     let
-      unit = "systemd-networkd-wait-online@lo.service";
+      units = [
+        "systemd-networkd-wait-online@lo.service"
+        "melnode-cp.service"
+      ];
     in
     {
-      after = [ unit ];
-      wants = [ unit ];
+      after = units;
+      wants = units;
     };
 }

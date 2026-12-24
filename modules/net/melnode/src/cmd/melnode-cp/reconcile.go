@@ -56,6 +56,7 @@ type reconcilerState struct {
 	holdUntil       atomic.Int64
 	peerErr         map[uint32]string
 	deviceErr       string
+	announced       uint32
 }
 
 func (s *reconcilerState) holding() bool { return time.Now().UnixNano() < s.holdUntil.Load() }
@@ -147,7 +148,8 @@ func (r *Router) reconcileOnce() (retry bool) {
 	r.mu.RUnlock()
 	sort.Slice(wantDests, func(i, j int) bool { return wantDests[i] < wantDests[j] })
 
-	if err := h.EnsureDevice(); err != nil {
+	deviceErr := h.EnsureDevice()
+	if err := deviceErr; err != nil {
 		if msg := err.Error(); r.deviceErr != msg {
 			r.deviceErr = msg
 			r.node.log.Errorf("router: setting up the device (will retry): %v", err)
@@ -253,6 +255,9 @@ func (r *Router) reconcileOnce() (retry bool) {
 		} else {
 			r.node.log.Verbosef("router: kernel route for %v removed (no longer owned)", p)
 		}
+	}
+	if deviceErr == nil {
+		r.announceDevice()
 	}
 	return retry
 }
