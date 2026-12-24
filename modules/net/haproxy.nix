@@ -131,6 +131,26 @@ let
             }"
       ]
     );
+
+  anycastServices =
+    lib.optional (cfg.anycast.web != null && cfg.backends != { }) {
+      interface = "vm-haproxy-web";
+      address = cfg.anycast.web;
+      proxies = [
+        "be_http"
+        "be_https"
+      ];
+    }
+    ++ lib.optional (cfg.anycast.mail != null && mailListeners != [ ]) {
+      interface = "vm-haproxy-mail";
+      address = cfg.anycast.mail;
+      proxies = [ "mail_${toString (lib.head mailListeners)}" ];
+    };
+
+  anycast = pkgs.writers.writePython3Bin "melinoe-haproxy-anycast" {
+    libraries = [ pkgs.python3Packages.pyroute2 ];
+    doCheck = false;
+  } (builtins.readFile ./haproxy/anycast.py);
 in
 {
   options.melinoe.haproxy = {
@@ -187,6 +207,18 @@ in
         description = "Added to a mail port to get the mail server's PROXY protocol port.";
       };
     };
+    anycast = {
+      web = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Address advertised into the mesh from vm-haproxy-web while a web backend is healthy, or null for none.";
+      };
+      mail = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "Address advertised into the mesh from vm-haproxy-mail while the mail server is healthy, or null for none.";
+      };
+    };
     proxyProtocolSources = mkOption {
       type = types.listOf types.str;
       default = [ ];
@@ -201,6 +233,36 @@ in
     melinoe.firewall.openPorts.tcp = map (frontend: frontend.port) frontends ++ mailListeners;
 
     systemd.services.haproxy = melinoeLib.afterMeshAddress;
+
+    systemd.services.melinoe-haproxy-anycast = lib.mkIf (anycastServices != [ ]) {
+      description = "Advertise HAProxy's anycast addresses while their backends are healthy";
+      after = [
+        "network-pre.target"
+        "haproxy.service"
+      ];
+      wants = [ "network-pre.target" ];
+      wantedBy = [ "multi-user.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        ExecStart = lib.escapeShellArgs (
+          [
+            "${anycast}/bin/melinoe-haproxy-anycast"
+            "--socket"
+            "/run/haproxy/haproxy.sock"
+          ]
+          ++ lib.concatMap (service: [
+            "--service"
+            "${service.interface}=${service.address}=${lib.concatStringsSep "," service.proxies}"
+          ]) anycastServices
+        );
+        User = config.services.haproxy.user;
+        Group = config.services.haproxy.group;
+        AmbientCapabilities = [ "CAP_NET_ADMIN" ];
+        CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+        Restart = "always";
+        RestartSec = 1;
+      };
+    };
 
     services.haproxy = {
       enable = true;
