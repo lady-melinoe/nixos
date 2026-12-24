@@ -1,3 +1,4 @@
+{ config, lib, ... }:
 {
   services.resolved = {
     enable = true;
@@ -14,6 +15,13 @@
       "1.0.0.1"
     ];
     domain = "infra.melinoe.xyz";
+    hosts = {
+      "127.0.0.2" = lib.mkForce [ ];
+      ${config.melinoe.node.address} = [
+        config.networking.fqdn
+        config.networking.hostName
+      ];
+    };
     search = [
       "infra.melinoe.xyz"
       "intra.melinoe.xyz"
