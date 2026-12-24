@@ -1,5 +1,6 @@
 {
   config,
+  inputs,
   lib,
   pkgs,
   melinoeLib,
@@ -7,6 +8,7 @@
 }:
 let
   cfg = config.melinoe.incus;
+  inherit (inputs.nixpkgs-incus.legacyPackages.${pkgs.stdenv.hostPlatform.system}) incus;
 in
 {
   options.melinoe.incus.enable = lib.mkOption {
@@ -17,6 +19,13 @@ in
 
   config = lib.mkMerge [
     {
+      assertions = [
+        {
+          assertion = lib.versionOlder pkgs.incus.version incus.version;
+          message = "nixpkgs now has Incus ${pkgs.incus.version}, so the nixpkgs-incus pin (${incus.version}) is no longer needed. Remove the nixpkgs-incus input from flake.nix and use pkgs.incus in modules/incus.nix.";
+        }
+      ];
+
       programs.bash.shellAliases = {
         icl = "incus cluster list -c nursm";
         ie = "incus exec";
@@ -26,13 +35,13 @@ in
     }
 
     (lib.mkIf (!cfg.enable) {
-      environment.systemPackages = [ pkgs.incus.client ];
+      environment.systemPackages = [ incus.client ];
     })
 
     (lib.mkIf cfg.enable {
       virtualisation.incus = {
         enable = true;
-        package = pkgs.incus;
+        package = incus;
         softDaemonRestart = true;
       };
       systemd.services.incus = melinoeLib.afterMeshAddress;
