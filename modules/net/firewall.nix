@@ -112,6 +112,9 @@ let
       (chain "FORWARD" [
         "type filter hook forward priority filter; policy accept;"
         "ct state invalid drop"
+        "iifname $uplink_ifs ct direction original ct original ip daddr ${
+          set ([ cluster.networks.mesh ] ++ map (vhost: vhost.vip) (lib.attrValues cluster.vhosts))
+        } drop"
         "iifname ${quote net.meshInterface} tcp flags syn tcp option maxseg size set rt mtu"
         "ct state { established, related } accept"
         "icmp type { echo-request, echo-reply } accept"
@@ -124,7 +127,6 @@ let
       (chain "prerouting" ([
         "type filter hook prerouting priority raw; policy accept;"
         "iifname $uplink_ifs ip saddr ${cluster.networks.mesh} drop"
-        "iifname $uplink_ifs ip daddr ${cluster.networks.mesh} drop"
       ]))
     ])
 
