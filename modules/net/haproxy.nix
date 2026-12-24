@@ -140,11 +140,13 @@ let
         "be_http"
         "be_https"
       ];
+      ports = map (frontend: frontend.port) frontends;
     }
     ++ lib.optional (cfg.anycast.mail != null && mailListeners != [ ]) {
       interface = "vm-haproxy-mail";
       address = cfg.anycast.mail;
       proxies = [ "mail_${toString (lib.head mailListeners)}" ];
+      ports = mailListeners;
     };
 
   anycast = pkgs.writers.writePython3Bin "melinoe-haproxy-anycast" {
@@ -229,69 +231,77 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    melinoe.firewall.openPorts.tcp = map (frontend: frontend.port) frontends ++ mailListeners;
+  config = lib.mkMerge [
+    {
+      melinoe.firewall.forwards = map (service: {
+        inherit (service) address;
+        tcp = service.ports;
+      }) anycastServices;
+    }
+    (lib.mkIf cfg.enable {
+      melinoe.firewall.openPorts.tcp = map (frontend: frontend.port) frontends ++ mailListeners;
 
-    systemd.services.haproxy = melinoeLib.afterMeshAddress;
+      systemd.services.haproxy = melinoeLib.afterMeshAddress;
 
-    systemd.services.melinoe-haproxy-anycast = lib.mkIf (anycastServices != [ ]) {
-      description = "Advertise HAProxy's anycast addresses while their backends are healthy";
-      after = [
-        "network-pre.target"
-        "haproxy.service"
-      ];
-      wants = [ "network-pre.target" ];
-      wantedBy = [ "multi-user.target" ];
-      startLimitIntervalSec = 0;
-      serviceConfig = {
-        ExecStart = lib.escapeShellArgs (
-          [
-            "${anycast}/bin/melinoe-haproxy-anycast"
-            "--socket"
-            "/run/haproxy/haproxy.sock"
-          ]
-          ++ lib.concatMap (service: [
-            "--service"
-            "${service.interface}=${service.address}=${lib.concatStringsSep "," service.proxies}"
-          ]) anycastServices
-        );
-        User = config.services.haproxy.user;
-        Group = config.services.haproxy.group;
-        AmbientCapabilities = [ "CAP_NET_ADMIN" ];
-        CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
-        Restart = "always";
-        RestartSec = 1;
+      systemd.services.melinoe-haproxy-anycast = lib.mkIf (anycastServices != [ ]) {
+        description = "Advertise HAProxy's anycast addresses while their backends are healthy";
+        after = [
+          "network-pre.target"
+          "haproxy.service"
+        ];
+        wants = [ "network-pre.target" ];
+        wantedBy = [ "multi-user.target" ];
+        startLimitIntervalSec = 0;
+        serviceConfig = {
+          ExecStart = lib.escapeShellArgs (
+            [
+              "${anycast}/bin/melinoe-haproxy-anycast"
+              "--socket"
+              "/run/haproxy/haproxy.sock"
+            ]
+            ++ lib.concatMap (service: [
+              "--service"
+              "${service.interface}=${service.address}=${lib.concatStringsSep "," service.proxies}"
+            ]) anycastServices
+          );
+          User = config.services.haproxy.user;
+          Group = config.services.haproxy.group;
+          AmbientCapabilities = [ "CAP_NET_ADMIN" ];
+          CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+          Restart = "always";
+          RestartSec = 1;
+        };
       };
-    };
 
-    services.haproxy = {
-      enable = true;
-      config = ''
-        global
-            log /dev/log local0
-            log /dev/log local1 notice
-            daemon
-            maxconn 50000
+      services.haproxy = {
+        enable = true;
+        config = ''
+          global
+              log /dev/log local0
+              log /dev/log local1 notice
+              daemon
+              maxconn 50000
 
-        defaults
-            log     global
-            mode    tcp
-            option  redispatch
-            option  tcplog
-            option  dontlognull
-            timeout connect 5s
-            timeout client  1m
-            timeout server  1m
-            default-server inter 3s fall 3 rise 2
+          defaults
+              log     global
+              mode    tcp
+              option  redispatch
+              option  tcplog
+              option  dontlognull
+              timeout connect 5s
+              timeout client  1m
+              timeout server  1m
+              default-server inter 3s fall 3 rise 2
 
-        ${lib.concatMapStringsSep "\n\n" renderFrontend frontends}
+          ${lib.concatMapStringsSep "\n\n" renderFrontend frontends}
 
-        ${renderBackend "be_http" proxyHttp}
+          ${renderBackend "be_http" proxyHttp}
 
-        ${renderBackend "be_https" proxyHttps}
+          ${renderBackend "be_https" proxyHttps}
 
-        ${lib.concatMapStringsSep "\n\n" renderMail mailListeners}
-      '';
-    };
-  };
+          ${lib.concatMapStringsSep "\n\n" renderMail mailListeners}
+        '';
+      };
+    })
+  ];
 }

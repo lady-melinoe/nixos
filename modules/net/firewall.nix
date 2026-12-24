@@ -5,7 +5,7 @@
   ...
 }:
 let
-  inherit (lib) optionalString;
+  inherit (lib) mkOption optionalString types;
   cfg = config.melinoe.firewall;
   net = config.melinoe.net;
   cluster = config.melinoe.cluster;
@@ -38,11 +38,25 @@ let
     ++ lib.optional (access.udp != [ ]) (rule "udp dport ${portSet access.udp}")
     ++ lib.optional (access.ipProtocols != [ ]) (rule "ip protocol ${portSet access.ipProtocols}");
 
-  portfwdElements = lib.concatMap (
-    vm:
-    map (port: "tcp . ${toString port} : ${vm.address}") vm.tcp
-    ++ map (port: "udp . ${toString port} : ${vm.address}") vm.udp
-  ) vms;
+  portfwds = lib.concatMap (
+    target:
+    lib.concatMap
+      (
+        protocol:
+        map (port: {
+          key = "${protocol} . ${toString port}";
+          inherit (target) address;
+        }) target.${protocol}
+      )
+      [
+        "tcp"
+        "udp"
+      ]
+  ) (vms ++ cfg.forwards);
+  portfwdElements = map (forward: "${forward.key} : ${forward.address}") portfwds;
+  portfwdConflicts = lib.attrNames (
+    lib.filterAttrs (_: forwards: lib.length forwards > 1) (lib.groupBy (forward: forward.key) portfwds)
+  );
 
   vhostElements = map (vhost: "${vhost.vip} : ${vhost.pip}") (
     lib.filter (vhost: lib.elem vhost.via net.externalNetworks) (lib.attrValues cluster.vhosts)
@@ -184,9 +198,38 @@ in
     openPorts = melinoeLib.mkAccessRuleOption "Accepted from anywhere.";
     nodePorts = melinoeLib.mkAccessRuleOption "Accepted from the node address range.";
     meshPorts = melinoeLib.mkAccessRuleOption "Accepted from anywhere in the mesh.";
+    forwards = mkOption {
+      default = [ ];
+      description = "Ports on this node's own addresses forwarded elsewhere, besides those of the cluster's VMs.";
+      type = types.listOf (
+        types.submodule {
+          options = {
+            address = mkOption {
+              type = types.str;
+              description = "Address to forward to.";
+            };
+            tcp = mkOption {
+              type = types.listOf types.port;
+              default = [ ];
+            };
+            udp = mkOption {
+              type = types.listOf types.port;
+              default = [ ];
+            };
+          };
+        }
+      );
+    };
   };
 
   config = {
+    assertions = [
+      {
+        assertion = portfwdConflicts == [ ];
+        message = "melinoe.firewall.forwards: forwarded more than once: ${lib.concatStringsSep ", " portfwdConflicts}.";
+      }
+    ];
+
     networking = {
       firewall.enable = false;
       nftables.enable = true;
