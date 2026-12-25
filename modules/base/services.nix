@@ -25,7 +25,12 @@
   };
   services.glances = {
     enable = true;
-    package = pkgs.glances.overridePythonAttrs { doCheck = false; };
+    package = pkgs.glances.overridePythonAttrs (old: {
+      doCheck = false;
+      nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
+        pkgs.python3Packages.pyprojectVersionPatchHook
+      ];
+    });
     port = 61208;
     extraArgs = [
       "--webserver"
