@@ -31,7 +31,7 @@
       outboundVia = "phaesyle";
     };
     dadbridge = {
-      ip = "198.18.4.0/24";
+      ip = "198.19.4.0/24";
       udp = [ 51821 ];
     };
     mailv2 = {
