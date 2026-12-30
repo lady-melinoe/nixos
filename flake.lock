@@ -185,7 +185,7 @@
       },
       "original": {
         "owner": "NixOS",
-        "ref": "c4761e97a7a1219b83355ea42658cecc5f6d9b4",
+        "ref": "c4761e97a7a1219b83355ea42658cecc5f6d9b40",
         "repo": "nixpkgs",
         "type": "github"
       }

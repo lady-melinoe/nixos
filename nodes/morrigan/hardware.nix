@@ -37,7 +37,12 @@
   };
   environment.systemPackages = [ pkgs.sbctl ];
   hardware.steam-hardware.enable = true;
-  hardware.xone.enable = true;
+  hardware.xone.enable = false;
+  melinoe.workarounds.xone = {
+    input = "nixpkgs-kernel";
+    rev = "c4761e97a7a1219b83355ea42658cecc5f6d9b40";
+    reason = "xone 0.5.8 does not build on Linux 7.4 (snd_card_free_on_error); set hardware.xone.enable back to true";
+  };
   services.tlp = {
     enable = true;
     settings = {
