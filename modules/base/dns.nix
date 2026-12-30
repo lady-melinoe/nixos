@@ -25,8 +25,8 @@
       ];
     };
     search = [
-      "infra.melinoe.xyz"
       "intra.melinoe.xyz"
+      "infra.melinoe.xyz"
       "ucc.asn.au"
     ];
   };
