@@ -148,11 +148,6 @@ let
       proxies = [ "mail_${toString (lib.head mailListeners)}" ];
       ports = mailListeners;
     };
-
-  anycast = pkgs.writers.writePython3Bin "melinoe-haproxy-anycast" {
-    libraries = [ pkgs.python3Packages.pyroute2 ];
-    doCheck = false;
-  } (builtins.readFile ./haproxy/anycast.py);
 in
 {
   options.melinoe.haproxy = {
@@ -243,35 +238,30 @@ in
 
       systemd.services.haproxy = melinoeLib.afterMeshAddress;
 
-      systemd.services.melinoe-haproxy-anycast = lib.mkIf (anycastServices != [ ]) {
-        description = "Advertise HAProxy's anycast addresses while their backends are healthy";
-        after = [
-          "network-pre.target"
-          "haproxy.service"
-        ];
-        wants = [ "network-pre.target" ];
-        wantedBy = [ "multi-user.target" ];
-        startLimitIntervalSec = 0;
-        serviceConfig = {
-          ExecStart = lib.escapeShellArgs (
+      systemd.services.melinoe-haproxy-anycast = lib.mkIf (anycastServices != [ ]) (
+        lib.recursiveUpdate
+          (melinoeLib.anycastService pkgs (
             [
-              "${anycast}/bin/melinoe-haproxy-anycast"
-              "--socket"
+              "--haproxy-socket"
               "/run/haproxy/haproxy.sock"
             ]
             ++ lib.concatMap (service: [
               "--service"
               "${service.interface}=${service.address}=${lib.concatStringsSep "," service.proxies}"
             ]) anycastServices
-          );
-          User = config.services.haproxy.user;
-          Group = config.services.haproxy.group;
-          AmbientCapabilities = [ "CAP_NET_ADMIN" ];
-          CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
-          Restart = "always";
-          RestartSec = 1;
-        };
-      };
+          ))
+          {
+            description = "Advertise HAProxy's anycast addresses while their backends are healthy";
+            after = [
+              "network-pre.target"
+              "haproxy.service"
+            ];
+            serviceConfig = {
+              User = config.services.haproxy.user;
+              Group = config.services.haproxy.group;
+            };
+          }
+      );
 
       services.haproxy = {
         enable = true;

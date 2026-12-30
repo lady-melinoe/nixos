@@ -41,6 +41,27 @@ in
       };
     };
 
+  anycastService =
+    pkgs: args:
+    let
+      anycast = pkgs.writers.writePython3Bin "melinoe-anycast" {
+        libraries = [ pkgs.python3Packages.pyroute2 ];
+        doCheck = false;
+      } (builtins.readFile ./anycast.py);
+    in
+    {
+      wants = [ "network-pre.target" ];
+      wantedBy = [ "multi-user.target" ];
+      startLimitIntervalSec = 0;
+      serviceConfig = {
+        ExecStart = lib.escapeShellArgs ([ "${anycast}/bin/melinoe-anycast" ] ++ args);
+        AmbientCapabilities = [ "CAP_NET_ADMIN" ];
+        CapabilityBoundingSet = [ "CAP_NET_ADMIN" ];
+        Restart = "always";
+        RestartSec = 1;
+      };
+    };
+
   afterMeshAddress =
     let
       units = [

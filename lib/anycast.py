@@ -4,8 +4,10 @@ import argparse
 import csv
 import errno
 import logging
+import os
 import signal
 import socket
+import struct
 import time
 from dataclasses import dataclass
 from socket import AF_INET
@@ -13,10 +15,12 @@ from socket import AF_INET
 from pyroute2 import IPRoute
 from pyroute2.netlink.exceptions import NetlinkError
 
-log = logging.getLogger("haproxy-anycast")
+log = logging.getLogger("anycast")
 
 RT_TABLE_MAIN = 254
 IFF_UP = 0x1
+DNS_AA = 0x0400  # authoritative answer flag
+DNS_RCODE = 0x000F  # response code bits
 SOCKET_TIMEOUT = 2.0
 
 
@@ -24,12 +28,12 @@ SOCKET_TIMEOUT = 2.0
 class Service:
     interface: str
     address: str
-    proxies: tuple[str, ...]
+    checks: tuple[str, ...]
 
 
 def parse_service(text: str) -> Service:
-    interface, address, proxies = text.split("=")
-    return Service(interface, address, tuple(proxies.split(",")))
+    interface, address, checks = text.split("=")
+    return Service(interface, address, tuple(checks.split(",")))
 
 
 def read_stats(path: str) -> list[dict[str, str]]:
@@ -58,13 +62,49 @@ def proxy_health(rows: list[dict[str, str]], proxy: str) -> bool | None:
     return None if pending else False
 
 
-def service_health(rows: list[dict[str, str]], service: Service) -> bool | None:
-    states = [proxy_health(rows, proxy) for proxy in service.proxies]
+def haproxy_health(rows: list[dict[str, str]], service: Service) -> bool | None:
+    states = [proxy_health(rows, proxy) for proxy in service.checks]
     if False in states:
         return False
     if None in states:
         return None
     return True
+
+
+def zone_served(server: str, zone: str) -> bool:
+    labels = zone.rstrip(".").split(".")
+    name = b"".join(bytes([len(label)]) + label.encode() for label in labels) + b"\0"
+    ident = int.from_bytes(os.urandom(2))
+    query = struct.pack("!6H", ident, 0, 1, 0, 0, 0) + name + struct.pack("!2H", 6, 1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(SOCKET_TIMEOUT)
+        sock.connect((server, 53))
+        sock.send(query)
+        reply = sock.recv(4096)
+    if len(reply) < 12:
+        return False
+    reply_ident, flags, _, answers = struct.unpack("!4H", reply[:8])
+    authoritative = bool(flags & DNS_AA)
+    return reply_ident == ident and authoritative and not flags & DNS_RCODE and answers > 0
+
+
+def dns_health(server: str, service: Service) -> bool:
+    for zone in service.checks:
+        try:
+            if zone_served(server, zone):
+                return True
+        except OSError as exc:
+            log.debug("querying %s: %s", zone, exc)
+    return False
+
+
+def haproxy_source(path: str, services: list[Service]) -> dict[Service, bool | None]:
+    try:
+        rows = read_stats(path)
+    except OSError as exc:
+        log.debug("reading %s: %s", path, exc)
+        rows = []
+    return {service: haproxy_health(rows, service) for service in services}
 
 
 def find_link(ipr: IPRoute, name: str):
@@ -121,14 +161,8 @@ def destroy(ipr: IPRoute, service: Service) -> None:
     log.info("%s removed", service.interface)
 
 
-def reconcile(ipr: IPRoute, path: str, services: list[Service]) -> None:
-    try:
-        rows = read_stats(path)
-    except OSError as exc:
-        log.debug("reading %s: %s", path, exc)
-        rows = []
-    for service in services:
-        healthy = service_health(rows, service)
+def reconcile(ipr: IPRoute, health: dict[Service, bool | None]) -> None:
+    for service, healthy in health.items():
         try:
             if healthy:
                 create(ipr, service)
@@ -144,16 +178,18 @@ def stop(*_) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Keep an anycast interface up for each service HAProxy has a healthy backend for."
+        description="Keep an anycast interface up for each healthy service."
     )
-    parser.add_argument("--socket", required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--haproxy-socket")
+    source.add_argument("--dns-server")
     parser.add_argument("--interval", type=float, default=1.0)
     parser.add_argument(
         "--service",
         type=parse_service,
         action="append",
         required=True,
-        metavar="INTERFACE=ADDRESS=PROXY[,PROXY...]",
+        metavar="INTERFACE=ADDRESS=CHECK[,CHECK...]",
     )
     args = parser.parse_args()
 
@@ -164,7 +200,14 @@ def main() -> None:
     with IPRoute() as ipr:
         try:
             while True:
-                reconcile(ipr, args.socket, args.service)
+                if args.haproxy_socket:
+                    health = haproxy_source(args.haproxy_socket, args.service)
+                else:
+                    health = {
+                        service: dns_health(args.dns_server, service)
+                        for service in args.service
+                    }
+                reconcile(ipr, health)
                 time.sleep(args.interval)
         except SystemExit:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
