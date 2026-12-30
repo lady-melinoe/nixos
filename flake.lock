@@ -144,11 +144,11 @@
       },
       "locked": {
         "host": "gitlab.ucc.asn.au",
-        "lastModified": 1798060644,
-        "narHash": "sha256-vdKTweq41SFgcdRBZbSDWpm/gshCHdmykSLa5yLfWAw=",
+        "lastModified": 1798637713,
+        "narHash": "sha256-iEO17P86BPd/h0O7TdyEXOCMwOqU2SDTMbMcquq4isM=",
         "owner": "melinoe",
         "repo": "melinoe-vpn-kmod",
-        "rev": "2d4b6dc4c00d887044b43fa53fb17b3362278372",
+        "rev": "ac45dc63e6d472aec5fdc9b09b488639af0b85e9",
         "type": "gitlab"
       },
       "original": {
@@ -176,17 +176,17 @@
     },
     "nixpkgs-kernel": {
       "locked": {
-        "lastModified": 1797333387,
-        "narHash": "sha256-9v7b6pvlx1WyNgmmyRbquy/NZUev21epOQBK3x6jFUM=",
+        "lastModified": 1798465808,
+        "narHash": "sha256-5MIUMnEVzI7fB5zVYtp7fVQCyDzDlwexov826oEZs/E=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "0e38b80e89954d74990f056730ca713b6d95cdd6",
+        "rev": "c4761e97a7a1219b83355ea42658cecc5f6d9b40",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
+        "ref": "c4761e97a7a1219b83355ea42658cecc5f6d9b4",
         "repo": "nixpkgs",
-        "rev": "0e38b80e89954d74990f056730ca713b6d95cdd6",
         "type": "github"
       }
     },
