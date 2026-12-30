@@ -55,7 +55,7 @@ let
               };
               publicHostCA = mkOption {
                 type = types.str;
-                default = "@cert-authority ${lib.concatStringsSep "," cfg.ssh.builderHostPatterns}, ${cfg.ssh.hostCA} SSH Host CA";
+                default = "@cert-authority * ${cfg.ssh.hostCA} SSH Host CA";
               };
               sshUser = mkOption {
                 type = types.str;
@@ -221,14 +221,6 @@ in
       hostCA = mkOption {
         type = types.str;
         description = "Host CA public key, without a comment.";
-      };
-      hostPatterns = mkOption {
-        type = types.listOf types.str;
-        description = "Host patterns the host CA is trusted for.";
-      };
-      builderHostPatterns = mkOption {
-        type = types.listOf types.str;
-        description = "Host patterns the host CA is trusted for when connecting to remote builders.";
       };
     };
   };

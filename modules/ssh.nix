@@ -1,9 +1,6 @@
-{ config, lib, ... }:
+{ config, ... }:
 let
   ssh = config.melinoe.cluster.ssh;
-  anyIPv4 = lib.concatStringsSep "," (
-    [ "*.*.*.*" ] ++ map (c: "!*${c}*") (lib.stringToCharacters "abcdefghijklmnopqrstuvwxyz")
-  );
 in
 {
   services.openssh = {
@@ -28,10 +25,6 @@ in
       text = "${ssh.hostCA} SSH Host CA";
       mode = "0644";
     };
-    "ssh/ssh_known_hosts".text = ''
-      @cert-authority *,!*.* ${ssh.hostCA}
-      @cert-authority ${anyIPv4} ${ssh.hostCA}
-      @cert-authority ${lib.concatStringsSep "," ssh.hostPatterns} ${ssh.hostCA}
-    '';
+    "ssh/ssh_known_hosts".text = "@cert-authority * ${ssh.hostCA}\n";
   };
 }
