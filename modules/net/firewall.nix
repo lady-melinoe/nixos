@@ -2,6 +2,7 @@
   config,
   lib,
   melinoeLib,
+  pkgs,
   ...
 }:
 let
@@ -233,10 +234,28 @@ in
       }
     ];
 
+    nixpkgs.overlays = [
+      (_: prev: {
+        lklWithFirewall = prev.lklWithFirewall.overrideAttrs {
+          version = "6.18-unstable-2026-12-26";
+          src = prev.fetchFromGitHub {
+            owner = "lkl";
+            repo = "linux";
+            rev = "81e4bf92d7b9af95ddf37b11908824e6dc3f4913";
+            hash = "sha256-oYM7JD0HIWjbzh7YV8yTFzdwmoVQVYoGhMHyyhm4MgI=";
+          };
+        };
+      })
+    ];
+    melinoe.workarounds.lkl = {
+      package = pkgs.lkl;
+      version = "2025-11-13";
+      reason = "nixpkgs' LKL is Linux 6.6, which rejects the hairpin SNAT rule's ip saddr ^ ip daddr in the nftables ruleset check; drop the lklWithFirewall overlay in modules/net/firewall.nix once it is 6.18 or newer";
+    };
+
     networking = {
       firewall.enable = false;
       nftables.enable = true;
-      nftables.checkRuleset = false;
       nftables.flushRuleset = false;
       nftables.extraDeletions = lib.concatStringsSep "\n" (lib.concatMap tableDeletions tables);
       nftables.ruleset = lib.concatStringsSep "\n" (

@@ -6,6 +6,23 @@
 }:
 let
   inherit (lib) mkOption types;
+
+  tracked =
+    workaround:
+    if workaround.package != null then
+      {
+        name = lib.getName workaround.package;
+        was = workaround.version;
+        now = lib.getVersion workaround.package;
+        field = "version";
+      }
+    else
+      {
+        name = workaround.input;
+        was = workaround.rev;
+        now = inputs.${workaround.input}.rev;
+        field = "rev";
+      };
 in
 {
   options.melinoe.workarounds = mkOption {
@@ -15,8 +32,13 @@ in
         rev = "0123456789abcdef0123456789abcdef01234567";
         reason = "does not build with GCC 16";
       };
+      otherpkg = {
+        package = lib.literalExpression "pkgs.otherpkg";
+        version = "1.2.3";
+        reason = "crashes on startup, fixed after 1.2.3";
+      };
     };
-    description = "Temporary workarounds, each tied to the flake input revision it was written against. Evaluation fails once that input moves, as a reminder to remove the workaround or bump its rev.";
+    description = "Temporary workarounds, each tied to what it was written against: either a flake input revision (rev) or a package version (package and version). Evaluation fails once that changes, as a reminder to remove the workaround or bump it.";
     type = types.attrsOf (
       types.submodule {
         options = {
@@ -26,8 +48,19 @@ in
             description = "Flake input the broken package comes from. Kernel modules come from nixpkgs-kernel.";
           };
           rev = mkOption {
-            type = types.strMatching "[0-9a-f]{40}";
+            type = types.nullOr (types.strMatching "[0-9a-f]{40}");
+            default = null;
             description = "Full revision of the input that the workaround is known to be needed on.";
+          };
+          package = mkOption {
+            type = types.nullOr types.package;
+            default = null;
+            description = "Package to watch the version of, instead of an input's revision. If an overlay replaces the package, this must be the original.";
+          };
+          version = mkOption {
+            type = types.nullOr types.str;
+            default = null;
+            description = "Version of the package that the workaround is known to be needed on.";
           };
           reason = mkOption {
             type = types.str;
@@ -38,19 +71,30 @@ in
     );
   };
 
-  config.assertions = lib.mapAttrsToList (
-    name: workaround:
-    let
-      current = inputs.${workaround.input}.rev;
-    in
-    {
-      assertion = workaround.rev == current;
-      message = ''
-        melinoe.workarounds.${name}: ${workaround.input} has changed, check whether this is still needed.
-          reason: ${workaround.reason}
-          was:    ${workaround.rev}
-          now:    ${current}
-        If it is fixed, remove the workaround. If not, set rev to the new revision.'';
-    }
-  ) config.melinoe.workarounds;
+  config.assertions = lib.concatLists (
+    lib.mapAttrsToList (
+      name: workaround:
+      let
+        byRev = workaround.rev != null && workaround.package == null && workaround.version == null;
+        byVersion = workaround.rev == null && workaround.package != null && workaround.version != null;
+        valid = byRev || byVersion;
+        t = tracked workaround;
+      in
+      [
+        {
+          assertion = valid;
+          message = "melinoe.workarounds.${name}: set either rev, or both package and version.";
+        }
+        {
+          assertion = valid -> t.was == t.now;
+          message = ''
+            melinoe.workarounds.${name}: ${t.name} has changed, check whether this is still needed.
+              reason: ${workaround.reason}
+              was:    ${t.was}
+              now:    ${t.now}
+            If it is fixed, remove the workaround. If not, set ${t.field} to the new value.'';
+        }
+      ]
+    ) config.melinoe.workarounds
+  );
 }
