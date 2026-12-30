@@ -5,6 +5,8 @@
     settings.Resolve.FallbackDns = [ ];
   };
 
+  melinoe.firewall.nodePorts.udp = [ 5353 ]; # mDNS
+
   networking = {
     nameservers = [
       "9.9.9.11"
