@@ -17,8 +17,6 @@
 
     disk.device = "/dev/vda";
 
-    knot.enable = true;
-
     uplinks = [
       {
         interfaces = [ "ens3" ];
