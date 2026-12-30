@@ -318,6 +318,10 @@ in
             Type = "notify";
             ExecStart = "${package}/bin/melnode-cp -config ${controlPlaneConfig}";
             RuntimeDirectory = "melnode";
+            ExecStartPost = "+${pkgs.writeShellScript "melnode-search-domain" ''
+              echo "search intra.melinoe.xyz" | ${lib.getExe config.networking.resolvconf.package} -m 0 -a ${interface}
+            ''}";
+            ExecStopPost = "+${lib.getExe config.networking.resolvconf.package} -f -d ${interface}";
           };
         }
       ];

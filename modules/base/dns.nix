@@ -1,9 +1,7 @@
 { config, lib, ... }:
 {
-  services.resolved = {
-    enable = true;
-    settings.Resolve.FallbackDns = [ ];
-  };
+  services.resolved.enable = false;
+  networking.resolvconf.enable = true;
 
   melinoe.firewall.nodePorts.udp = [ 5353 ]; # mDNS
 
@@ -16,6 +14,10 @@
       "1.1.1.1"
       "1.0.0.1"
     ];
+    search = [
+      "infra.melinoe.xyz"
+      "ucc.asn.au"
+    ];
     domain = "infra.melinoe.xyz";
     hosts = {
       "127.0.0.2" = lib.mkForce [ ];
@@ -24,10 +26,5 @@
         config.networking.hostName
       ];
     };
-    search = [
-      "intra.melinoe.xyz"
-      "infra.melinoe.xyz"
-      "ucc.asn.au"
-    ];
   };
 }
