@@ -15,8 +15,11 @@ let
   transferPort = 5300;
   loopback = "127.0.0.1";
   zoneDir = "/var/lib/knot/zones";
+  zoneList = "${zoneDir}/zones.conf";
+  catalog = "catalog.invalid.";
+  controlSocket = "/run/knot/knot.sock";
 
-  advertised = cfg.anycast != null && cfg.zones != [ ];
+  advertised = cfg.anycast != null && cfg.primary != null;
   isPrimary = cfg.primary == self;
 
   nodeAddress = name: melinoeLib.ip.nodeAddress cluster.networks.nodes cluster.nodes.${name}.id;
@@ -33,40 +36,69 @@ let
     );
   hasDownstream = downstream != { };
 
-  primarySettings = {
-    remote = lib.mapAttrs (_: remote: {
-      address = "${remote.address}@${toString remote.port}";
-    }) downstream;
-    acl = lib.mkIf hasDownstream {
-      transfer = {
-        address = lib.mapAttrsToList (_: remote: remote.address) downstream;
-        action = "transfer";
-      };
-    };
-    template.default = {
-      file = "${zoneDir}/%s.zone";
-      zonefile-load = "difference-no-serial";
-      serial-policy = "unixtime";
-      dnssec-signing = true;
-    }
-    // lib.optionalAttrs hasDownstream {
-      notify = lib.attrNames downstream;
-      acl = "transfer";
-    };
+  common = {
+    storage = "/var/lib/knot";
+    zonefile-sync = -1;
+    journal-content = "all";
   };
 
-  replicaSettings = {
-    remote.primary.address = "${nodeAddress cfg.primary}@${toString transferPort}";
-    acl.primary-notify = {
-      address = nodeAddress cfg.primary;
-      action = "notify";
+  primarySettings =
+    let
+      transfer = lib.optionalAttrs hasDownstream {
+        notify = lib.attrNames downstream;
+        acl = "transfer";
+      };
+    in
+    {
+      remote = lib.mapAttrs (_: remote: {
+        address = "${remote.address}@${toString remote.port}";
+      }) downstream;
+      acl = lib.mkIf hasDownstream {
+        transfer = {
+          address = lib.mapAttrsToList (_: remote: remote.address) downstream;
+          action = "transfer";
+        };
+      };
+      template.default = common;
+      template.member =
+        common
+        // {
+          file = "${zoneDir}/%s.zone";
+          zonefile-load = "difference-no-serial";
+          serial-policy = "unixtime";
+          dnssec-signing = true;
+          catalog-role = "member";
+          catalog-zone = catalog;
+        }
+        // transfer;
+      zone.${catalog} = {
+        catalog-role = "generate";
+      }
+      // transfer;
+      include = zoneList;
     };
-    template.default = {
-      master = "primary";
-      acl = "primary-notify";
-      zonefile-load = "none";
+
+  replicaSettings =
+    let
+      pull = common // {
+        master = "primary";
+        acl = "primary-notify";
+        zonefile-load = "none";
+      };
+    in
+    {
+      remote.primary.address = "${nodeAddress cfg.primary}@${toString transferPort}";
+      acl.primary-notify = {
+        address = nodeAddress cfg.primary;
+        action = "notify";
+      };
+      template.default = pull;
+      template.member = pull;
+      zone.${catalog} = {
+        catalog-role = "interpret";
+        catalog-template = "member";
+      };
     };
-  };
 in
 {
   options.melinoe.knot = {
@@ -85,11 +117,6 @@ in
       type = types.listOf types.str;
       default = [ ];
       description = "Nodes that transfer the signed zones from the primary.";
-    };
-    zones = mkOption {
-      type = types.listOf types.str;
-      default = [ ];
-      description = "Zones to serve. The primary reads each from <domain>.zone in /var/lib/knot/zones.";
     };
     anycast = mkOption {
       type = types.nullOr types.str;
@@ -128,10 +155,14 @@ in
         udp = [ transferPort ];
       };
 
-      systemd.tmpfiles.rules = lib.mkIf isPrimary [ "d ${zoneDir} 0755 knot knot -" ];
+      systemd.tmpfiles.rules = lib.mkIf isPrimary [
+        "d ${zoneDir} 0755 knot knot -"
+        "f ${zoneList} 0644 knot knot -"
+      ];
 
       services.knot = {
         enable = true;
+        checkConfig = !isPrimary;
         settings = lib.mkMerge [
           {
             server.listen =
@@ -144,12 +175,6 @@ in
               )
               ++ [ "${config.melinoe.node.address}@${toString transferPort}" ];
             log.syslog.any = "info";
-            template.default = {
-              storage = "/var/lib/knot";
-              zonefile-sync = -1;
-              journal-content = "all";
-            };
-            zone = lib.genAttrs cfg.zones (_: { });
           }
           (if isPrimary then primarySettings else replicaSettings)
         ];
@@ -162,8 +187,12 @@ in
           (melinoeLib.anycastService pkgs [
             "--dns-server"
             loopback
+            "--knotc"
+            "${config.services.knot.package}/bin/knotc"
+            "--knot-socket"
+            controlSocket
             "--service"
-            "vm-knot=${cfg.anycast}=${lib.concatStringsSep "," cfg.zones}"
+            "vm-knot=${cfg.anycast}=${catalog}"
           ])
           {
             description = "Advertise Knot's anycast address while it serves a zone";
@@ -171,7 +200,10 @@ in
               "network-pre.target"
               "knot.service"
             ];
-            serviceConfig.DynamicUser = true;
+            serviceConfig = {
+              User = "knot";
+              Group = "knot";
+            };
           }
       );
     })

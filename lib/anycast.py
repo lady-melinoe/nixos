@@ -5,9 +5,11 @@ import csv
 import errno
 import logging
 import os
+import re
 import signal
 import socket
 import struct
+import subprocess
 import time
 from dataclasses import dataclass
 from socket import AF_INET
@@ -88,14 +90,39 @@ def zone_served(server: str, zone: str) -> bool:
     return reply_ident == ident and authoritative and not flags & DNS_RCODE and answers > 0
 
 
-def dns_health(server: str, service: Service) -> bool:
-    for zone in service.checks:
+def knot_zones(knotc: str, control: str) -> list[str] | None:
+    try:
+        status = subprocess.run(
+            [knotc, "--socket", control, "zone-status", "+serial"],
+            capture_output=True,
+            text=True,
+            timeout=SOCKET_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    return re.findall(r"^\[(.+?)\]", status.stdout, re.MULTILINE)
+
+
+def dns_health(server: str, zones: list[str]) -> bool:
+    for zone in zones:
         try:
             if zone_served(server, zone):
                 return True
         except OSError as exc:
             log.debug("querying %s: %s", zone, exc)
     return False
+
+
+def knot_source(
+    server: str, knotc: str, control: str, services: list[Service]
+) -> dict[Service, bool | None]:
+    zones = knot_zones(knotc, control)
+    if zones is None:
+        return {service: None for service in services}
+    return {
+        service: dns_health(server, [z for z in zones if z not in service.checks])
+        for service in services
+    }
 
 
 def haproxy_source(path: str, services: list[Service]) -> dict[Service, bool | None]:
@@ -183,6 +210,8 @@ def main() -> None:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--haproxy-socket")
     source.add_argument("--dns-server")
+    parser.add_argument("--knotc")
+    parser.add_argument("--knot-socket")
     parser.add_argument("--interval", type=float, default=1.0)
     parser.add_argument(
         "--service",
@@ -190,6 +219,7 @@ def main() -> None:
         action="append",
         required=True,
         metavar="INTERFACE=ADDRESS=CHECK[,CHECK...]",
+        help="CHECK is a proxy that must be up (HAProxy), or a zone to ignore (Knot).",
     )
     args = parser.parse_args()
 
@@ -203,10 +233,9 @@ def main() -> None:
                 if args.haproxy_socket:
                     health = haproxy_source(args.haproxy_socket, args.service)
                 else:
-                    health = {
-                        service: dns_health(args.dns_server, service)
-                        for service in args.service
-                    }
+                    health = knot_source(
+                        args.dns_server, args.knotc, args.knot_socket, args.service
+                    )
                 reconcile(ipr, health)
                 time.sleep(args.interval)
         except SystemExit:
