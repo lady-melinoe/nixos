@@ -24,17 +24,27 @@ let
 
   nodeAddress = name: melinoeLib.ip.nodeAddress cluster.networks.nodes cluster.nodes.${name}.id;
 
-  downstream =
-    lib.genAttrs cfg.replicas (name: {
-      address = nodeAddress name;
-      port = transferPort;
-    })
-    // lib.listToAttrs (
-      lib.imap0 (
-        index: address: lib.nameValuePair "secondary-${toString index}" { inherit address port; }
-      ) cfg.secondaries
-    );
-  hasDownstream = downstream != { };
+  replicaRemotes = lib.genAttrs cfg.replicas (name: {
+    address = nodeAddress name;
+    port = transferPort;
+  });
+  secondaryRemotes = lib.listToAttrs (
+    lib.imap0 (
+      index: address: lib.nameValuePair "secondary-${toString index}" { inherit address port; }
+    ) cfg.secondaries
+  );
+  downstream = replicaRemotes // secondaryRemotes;
+
+  transferAcl =
+    name: remotes:
+    lib.optionalAttrs (remotes != { }) {
+      ${name} = {
+        address = lib.mapAttrsToList (_: remote: remote.address) remotes;
+        action = "transfer";
+      };
+    };
+  replicaAcls = transferAcl "replica-transfer" replicaRemotes;
+  secondaryAcls = transferAcl "secondary-transfer" secondaryRemotes;
 
   common = {
     storage = "/var/lib/knot";
@@ -42,58 +52,51 @@ let
     journal-content = "all";
   };
 
-  primarySettings =
-    let
-      transfer = lib.optionalAttrs hasDownstream {
-        notify = lib.attrNames downstream;
-        acl = "transfer";
-      };
-    in
-    {
-      remote = lib.mapAttrs (_: remote: {
-        address = "${remote.address}@${toString remote.port}";
-      }) downstream;
-      acl = lib.mkIf hasDownstream {
-        transfer = {
-          address = lib.mapAttrsToList (_: remote: remote.address) downstream;
-          action = "transfer";
-        };
-      };
-      template.default = common;
-      template.member =
-        common
-        // {
-          file = "${zoneDir}/%s.zone";
-          zonefile-load = "difference-no-serial";
-          serial-policy = "unixtime";
-          dnssec-signing = true;
-          catalog-role = "member";
-          catalog-zone = catalog;
-        }
-        // transfer;
-      zone.${catalog} = {
-        catalog-role = "generate";
-      }
-      // transfer;
-      include = zoneList;
+  primarySettings = {
+    remote = lib.mapAttrs (_: remote: {
+      address = "${remote.address}@${toString remote.port}";
+    }) downstream;
+    acl = replicaAcls // secondaryAcls;
+    template.default = common;
+    template.member = common // {
+      file = "${zoneDir}/%s.zone";
+      zonefile-load = "difference-no-serial";
+      serial-policy = "unixtime";
+      dnssec-signing = true;
+      catalog-role = "member";
+      catalog-zone = catalog;
+      notify = lib.attrNames downstream;
+      acl = lib.attrNames (replicaAcls // secondaryAcls);
     };
+    zone.${catalog} = {
+      catalog-role = "generate";
+      notify = lib.attrNames replicaRemotes;
+      acl = lib.attrNames replicaAcls;
+    };
+    include = zoneList;
+  };
 
   replicaSettings =
     let
       pull = common // {
         master = "primary";
-        acl = "primary-notify";
+        acl = [ "primary-notify" ];
         zonefile-load = "none";
       };
     in
     {
       remote.primary.address = "${nodeAddress cfg.primary}@${toString transferPort}";
-      acl.primary-notify = {
-        address = nodeAddress cfg.primary;
-        action = "notify";
-      };
+      acl = {
+        primary-notify = {
+          address = nodeAddress cfg.primary;
+          action = "notify";
+        };
+      }
+      // secondaryAcls;
       template.default = pull;
-      template.member = pull;
+      template.member = pull // {
+        acl = pull.acl ++ lib.attrNames secondaryAcls;
+      };
       zone.${catalog} = {
         catalog-role = "interpret";
         catalog-template = "member";
@@ -126,7 +129,7 @@ in
     secondaries = mkOption {
       type = types.listOf types.str;
       default = [ ];
-      description = "Addresses of secondary servers, which are sent NOTIFY and may transfer the zones.";
+      description = "Addresses of outside secondaries. They may transfer from the primary and the replicas, and are sent NOTIFY by the primary.";
     };
   };
 
