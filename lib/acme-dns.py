@@ -416,6 +416,12 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200 if self.path == "/health" else 404)
 
     def do_POST(self):
+        try:
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            length = 0
+        raw = self.rfile.read(length) if 0 < length <= MAX_BODY else b""
+
         if self.path != "/update":
             return self.reply(404)
 
@@ -424,10 +430,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(401, {"error": "forbidden"})
 
         try:
-            length = int(self.headers.get("Content-Length", ""))
-            if not 0 < length <= MAX_BODY:
-                raise ValueError
-            body = json.loads(self.rfile.read(length))
+            body = json.loads(raw)
             subdomain, txt = body["subdomain"], body["txt"]
         except (ValueError, KeyError, TypeError):
             return self.reply(400, {"error": "malformed_json_payload"})
