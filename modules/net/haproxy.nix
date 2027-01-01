@@ -86,6 +86,11 @@ let
         "    tcp-request inspect-delay 5s"
         "    tcp-request content accept if { req_ssl_hello_type 1 }"
       ]
+      ++ lib.optionals tls (
+        map (name: "    use_backend be_sni_${name} if { req_ssl_sni -i ${name} }") (
+          lib.attrNames cfg.passthrough
+        )
+      )
       ++ [ "    default_backend ${backend}" ]
     );
 
@@ -108,6 +113,14 @@ let
       ) cfg.backends
       ++ [ "    source ${config.melinoe.node.address}" ]
     );
+
+  renderPassthrough =
+    name: target:
+    lib.concatStringsSep "\n" [
+      "backend be_sni_${name}"
+      "    source ${config.melinoe.node.address}"
+      "    server ${name} ${target.address}:${toString target.port} send-proxy-v2"
+    ];
 
   mailListeners = lib.optionals (cfg.mail.address != null) cfg.mail.ports;
 
@@ -168,6 +181,18 @@ in
       );
       default = { };
       description = "Web nodes to balance across, by server name.";
+    };
+    passthrough = mkOption {
+      type = types.attrsOf (
+        types.submodule {
+          options = {
+            address = mkOption { type = types.str; };
+            port = mkOption { type = types.port; };
+          };
+        }
+      );
+      default = { };
+      description = "TLS connections handed untouched, with PROXY v2, to another service, by SNI host name.";
     };
     healthCheck = {
       port = mkOption {
@@ -288,6 +313,8 @@ in
           ${renderBackend "be_http" proxyHttp}
 
           ${renderBackend "be_https" proxyHttps}
+
+          ${lib.concatStringsSep "\n\n" (lib.mapAttrsToList renderPassthrough cfg.passthrough)}
 
           ${lib.concatMapStringsSep "\n\n" renderMail mailListeners}
         '';

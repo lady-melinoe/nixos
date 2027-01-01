@@ -44,6 +44,7 @@ let
       };
     };
   replicaAcls = transferAcl "replica-transfer" replicaRemotes;
+  acmeDns = config.melinoe.acmeDns;
   secondaryAcls = transferAcl "secondary-transfer" secondaryRemotes;
 
   common = {
@@ -68,10 +69,21 @@ let
       notify = lib.attrNames downstream;
       acl = lib.attrNames (replicaAcls // secondaryAcls);
     };
-    zone.${catalog} = {
-      catalog-role = "generate";
-      notify = lib.attrNames replicaRemotes;
-      acl = lib.attrNames replicaAcls;
+    zone = {
+      ${catalog} = {
+        catalog-role = "generate";
+        notify = lib.attrNames replicaRemotes;
+        acl = lib.attrNames replicaAcls;
+      };
+    }
+    // lib.optionalAttrs (acmeDns.host != null) {
+      ${acmeDns.domain} = {
+        template = "member";
+        zonefile-load = "none";
+        dnssec-signing = false;
+        notify = lib.attrNames replicaRemotes;
+        acl = lib.attrNames replicaAcls;
+      };
     };
     include = zoneList;
   };

@@ -1,5 +1,6 @@
 {
   imports = [
+    ./acme-dns.nix
     ./haproxy.nix
     ./knot.nix
     ./networks.nix
