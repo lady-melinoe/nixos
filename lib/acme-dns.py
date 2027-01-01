@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 import argparse
 import datetime
-import hashlib
-import hmac
 import ipaddress
 import json
 import os
@@ -17,6 +15,7 @@ from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import argon2
 import josepy
 from acme import challenges, client, crypto_util, errors, messages
 from cryptography import x509
@@ -25,8 +24,9 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 TXT_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 TXT_TTL = 1
-TXT_KEPT = 2  # apex and wildcard challenges share one name
+TXT_KEPT = 10  # apex, wildcard and several clients can validate one name at once
 MAX_BODY = 4096  # bytes
+VERIFY_SLOTS = 4  # concurrent argon2 verifications, bounding their memory
 PROXY_SIGNATURE = b"\r\n\r\n\x00\r\nQUIT\n"
 PROXY_HEADER = 16  # signature, version/command, family, payload length
 PROXY_LOCAL = 0x20
@@ -345,6 +345,8 @@ class Certificate:
 
 class Handler(BaseHTTPRequestHandler):
     timeout = 10
+    hasher = argon2.PasswordHasher()
+    verifying = threading.BoundedSemaphore(VERIFY_SLOTS)
 
     def setup(self):
         self.request.settimeout(self.timeout)
@@ -398,9 +400,12 @@ class Handler(BaseHTTPRequestHandler):
     def authenticate(self):
         account = self.server.accounts.get(self.headers.get("X-Api-User", ""))
         key = self.headers.get("X-Api-Key", "")
-        digest = hashlib.sha256(key.encode()).hexdigest()
-        expected = account["password_sha256"] if account else "0" * 64
-        if not hmac.compare_digest(digest, expected) or not account:
+        if not account:
+            return None
+        try:
+            with self.verifying:
+                self.hasher.verify(account["password_hash"], key)
+        except argon2.exceptions.VerificationError:
             return None
         if account["allowfrom"] and not in_networks(self.client, account["allowfrom"]):
             self.log_error("source not allowed for %s", account["subdomain"])
@@ -484,6 +489,7 @@ def main():
     with open(args.accounts) as f:
         accounts = json.load(f)
     for account in accounts.values():
+        argon2.extract_parameters(account["password_hash"])
         account["allowfrom"] = [ipaddress.ip_network(n) for n in account.get("allowfrom", [])]
 
     host, port = args.listen.rsplit(":", 1)

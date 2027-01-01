@@ -17,19 +17,11 @@ let
   daemon = pkgs.writers.writePython3Bin "melinoe-acme-dns" {
     libraries = [
       pkgs.python3Packages.acme
+      pkgs.python3Packages.argon2-cffi
       pkgs.python3Packages.cryptography
     ];
     doCheck = false;
   } (builtins.readFile ../../lib/acme-dns.py);
-
-  accounts = pkgs.writeText "acme-dns-accounts.json" (
-    builtins.toJSON (
-      lib.mapAttrs (_: account: {
-        inherit (account) subdomain allowfrom;
-        password_sha256 = account.passwordSha256;
-      }) cfg.accounts
-    )
-  );
 
   repeated = flag: values: lib.concatMap (value: [ flag value ]) values;
 
@@ -37,7 +29,7 @@ let
     "--zone"
     cfg.domain
     "--accounts"
-    "${accounts}"
+    "%d/accounts"
     "--listen"
     "${address}:${toString cfg.port}"
     "--proxy-protocol"
@@ -99,22 +91,10 @@ in
       default = "https://acme-v02.api.letsencrypt.org/directory";
       description = "ACME directory the API's own certificate is ordered from.";
     };
-    accounts = mkOption {
-      default = { };
-      description = "Accounts allowed to set challenge records, by username.";
-      type = types.attrsOf (
-        types.submodule {
-          options = {
-            subdomain = mkOption { type = types.str; };
-            passwordSha256 = mkOption { type = types.str; };
-            allowfrom = mkOption {
-              type = types.listOf types.str;
-              default = [ ];
-              description = "Networks the account may be used from, or empty for any.";
-            };
-          };
-        }
-      );
+    accountsFile = mkOption {
+      type = types.str;
+      default = "/etc/melinoe/acme-dns-accounts.json";
+      description = "Accounts allowed to set challenge records, with hashed passwords, readable by root.";
     };
     alert = {
       to = mkOption {
@@ -166,7 +146,10 @@ in
           SupplementaryGroups = [ "knot" ];
           StateDirectory = "acme-dns";
           StateDirectoryMode = "0700";
-          LoadCredential = lib.optional (cfg.alert.to != null) "smtp:${cfg.alert.credentialsFile}";
+          LoadCredential = [
+            "accounts:${cfg.accountsFile}"
+          ]
+          ++ lib.optional (cfg.alert.to != null) "smtp:${cfg.alert.credentialsFile}";
           Restart = "always";
           RestartSec = 5;
         };
