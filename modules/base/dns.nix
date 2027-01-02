@@ -6,6 +6,7 @@
 }:
 let
   listen = "127.0.0.53";
+  cacheListen = "127.0.0.54";
   uccDomains = [
     "ucc.asn.au"
     "ucc.gu.uwa.edu.au"
@@ -27,6 +28,17 @@ let
       ${pkgs.coreutils}/bin/cat ${source} > ${activeServers}
       ${config.systemd.package}/bin/systemctl try-reload-or-restart --no-block dnsmasq.service
     '';
+  cacheConfig = pkgs.writeText "dnsmasq-cache.conf" (
+    lib.concatLines (
+      [
+        "listen-address=${cacheListen}"
+        "bind-interfaces"
+        "no-resolv"
+        "strict-order"
+      ]
+      ++ map (server: "server=${server}") config.networking.nameservers
+    )
+  );
 in
 {
   services.resolved.enable = false;
@@ -47,8 +59,19 @@ in
       bind-interfaces = true;
       no-resolv = true;
       strict-order = true;
-      server = config.networking.nameservers;
+      cache-size = 0;
+      server = [ cacheListen ];
       servers-file = activeServers;
+    };
+  };
+
+  systemd.services.melinoe-dns-cache = {
+    description = "Caching resolver for everything except UCC domains while the mesh is up";
+    before = [ "dnsmasq.service" ];
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStart = "${lib.getExe config.services.dnsmasq.package} -k --user=dnsmasq --pid-file= -C ${cacheConfig}";
+      Restart = "on-failure";
     };
   };
 
